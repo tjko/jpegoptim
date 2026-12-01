@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       # Install CMake
-      - uses: lukka/get-cmake@f86dd60acae0d132056913e248bdabf0e0580b7a # v4.4.5
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
       # Install NASM
       - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
       # Launch the MSVC Tools Command Prompt (Windows)
