@@ -70,7 +70,7 @@
 #include "jpegoptim.h"
 
 
-#define VERSION "1.5.7beta"
+#define VERSION "1.5.7"
 #define COPYRIGHT  "Copyright (C) 1996-2026, Timo Kokkonen"
 
 #if HAVE_WAIT && HAVE_FORK
