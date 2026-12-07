@@ -11,6 +11,10 @@ jobs:
   job:
     name: ${{ matrix.os }}-${{ github.workflow }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Lets the macOS binary run on releases older than the runner's.
+      # Inherited by the mozjpeg sub-build, ignored on other platforms.
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
     strategy:
       fail-fast: false
       matrix:
