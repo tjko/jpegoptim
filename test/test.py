@@ -21,9 +21,16 @@
 """jpegoptim unit tester"""
 
 import os
+import shutil
+import signal
 import struct
 import subprocess
 import unittest
+
+try:
+    import resource
+except ImportError:  # not available on Windows
+    resource = None
 
 
 def jpeg_segment(marker, data):
@@ -225,6 +232,40 @@ class JpegoptimTests(unittest.TestCase):
         output, data = self.run_strip_ai(path, ['-T', '99'], 'tmp/threshold')
         self.assertRegex(output, r'\soptimized\.\s*$')
         self.assertNotIn(b'Negative prompt', data)
+
+    @unittest.skipUnless(resource is not None and hasattr(signal, 'SIGXFSZ'),
+                         'file size limits not supported on this platform')
+    def test_preserve_perms_write_failure(self):
+        """test that a failed write (disk full) with -P does not truncate the file"""
+        os.makedirs('tmp/diskfull', exist_ok=True)
+        path = 'tmp/diskfull/photo.jpg'
+        shutil.copyfile('jpegoptim_test2.jpg', path)
+        with open(path, 'rb') as f:
+            original = f.read()
+
+        # Simulate full disk: writes beyond the limit fail with EFBIG. The limit is
+        # set so that only the last byte of the backup copy does not fit, which
+        # is only reported when the (buffered) output file is closed.
+        limit = len(original) - 1
+
+        def limit_file_size():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+        command = [self.program, '-P', '-f', path]
+        if self.debug:
+            print(f'\nRun command: {" ".join(command)}')
+        res = subprocess.run(command, encoding="utf-8", check=False,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             preexec_fn=limit_file_size)
+        if self.debug:
+            print(f'Result: {res.returncode}\n---\n{res.stdout}\n---\n')
+
+        self.assertNotEqual(0, res.returncode)
+        with open(path, 'rb') as f:
+            self.assertEqual(original, f.read())
+        # no leftover backup (or temporary) files
+        self.assertEqual(['photo.jpg'], os.listdir('tmp/diskfull'))
 
 
 if __name__ == '__main__':
