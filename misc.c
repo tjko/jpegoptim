@@ -262,9 +262,18 @@ int copy_file(const char *srcfile, const char *dstfile)
 		}
 	} while (!feof(in));
 
-	fclose(out);
+	/* Writes are buffered, so a full disk (or exceeded quota/file size limit)
+	   may only be reported when the buffer is flushed on close... */
+	if (fclose(out) != 0 && !err) {
+		err=3;
+		warn("error writing to file: %s", dstfile);
+	}
 	fclose(in);
 	free(buf);
+
+	/* don't leave an incomplete copy behind (it would look like a valid backup)... */
+	if (err)
+		unlink(dstfile);
 
 	return err;
 }
