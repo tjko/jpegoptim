@@ -48,7 +48,9 @@ extern "C" {
 
 typedef unsigned int uid_t;
 typedef unsigned int gid_t;
+#ifndef __MINGW32__
 typedef unsigned int mode_t;
+#endif
 
 #ifndef HOST_TYPE
 #if _WIN64
