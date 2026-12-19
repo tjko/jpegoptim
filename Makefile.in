@@ -2,7 +2,7 @@
 # Makefile for jpegoptim
 #
 #
-Version = 1.5.7
+Version = 1.5.8
 PKGNAME = jpegoptim
 
 SHELL = /bin/sh
