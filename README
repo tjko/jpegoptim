@@ -36,6 +36,7 @@ INSTALLATION
 
 HISTORY
         v1.5.8   - fix possible file truncation on write failure when using -P option
+                 - fix compiling on Android (thanks to lumpenop)
                  - other minor fixes
         v1.5.7 - 30th Aniversary release:
                   - experimental support to preserve HDR gain maps (Ultra HDR
