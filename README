@@ -26,13 +26,13 @@ INSTALLATION
                 $ make install
 
         CMake way:
-	        $ tar xzvf jpegoptim-1.5.8.tar.gz
-		$ cd jpegoptim-1.5.8
-		$ mkdir build
-		$ cd build
-		$ cmake ..
-		$ make
-		$ make install
+                $ tar xzvf jpegoptim-1.5.8.tar.gz
+                $ cd jpegoptim-1.5.8
+                $ mkdir build
+                $ cd build
+                $ cmake ..
+                $ make
+                $ make install
 
 HISTORY
         v1.5.8   - fix possible file truncation on write failure when using -P option
