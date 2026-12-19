@@ -89,7 +89,9 @@ int str_to_double(const char *str, double *val);
 void* memmem(const void *haystack, size_t haystacklen, const void *needle, size_t needlelen);
 #endif
 void fatal(const char *format, ...);
-void warn(const char *format, ...);
+/* renamed to avoid clashing with warn() from libc (e.g. Android bionic) */
+void jpegoptim_warn(const char *format, ...);
+#define warn jpegoptim_warn
 
 
 /* stripai.c */
