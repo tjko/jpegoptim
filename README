@@ -1,5 +1,5 @@
 
-Jpegoptim v1.5.7 - Copyright (C)  Timo Kokkonen, 1996-2026. All Rights Reserved.
+Jpegoptim v1.5.8beta - Copyright (C)  Timo Kokkonen, 1996-2026. All Rights Reserved.
 
 
 REQUIREMENTS
@@ -18,15 +18,26 @@ INSTALLATION
         tar file, make necessary changes to the Makefile,  and then
         compile the program. You may want to do something like this:
 
-                tar xzvf jpegoptim-1.5.7.tar.gz
-                cd jpegoptim-1.5.7
-                ./configure
-                make
-                make strip
-                make install
+        Old school way:
+                $ tar xzvf jpegoptim-1.5.8.tar.gz
+                $ cd jpegoptim-1.5.8
+                $ ./configure
+                $ make
+                $ make install
 
+        CMake way:
+                $ tar xzvf jpegoptim-1.5.8.tar.gz
+                $ cd jpegoptim-1.5.8
+                $ mkdir build
+                $ cd build
+                $ cmake ..
+                $ make
+                $ make install
 
 HISTORY
+        v1.5.8   - fix possible file truncation on write failure when using -P option
+                 - fix compiling on Android (thanks to lumpenop)
+                 - other minor fixes
         v1.5.7 - 30th Aniversary release:
                   - experimental support to preserve HDR gain maps (Ultra HDR
                     and Active HDR) with option --keep-hdr (this option is same

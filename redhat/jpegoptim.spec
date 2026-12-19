@@ -1,6 +1,6 @@
 Summary: Utility for optimizing/compressing JPEG files.
 Name: jpegoptim
-Version: 1.5.6
+Version: 1.5.8
 Release: 1
 License: GPL
 Group: Applications/Multimedia
