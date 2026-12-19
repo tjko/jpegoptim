@@ -556,7 +556,7 @@ void fatal(const char *format, ...)
 }
 
 
-void warn(const char *format, ...)
+void jpegoptim_warn(const char *format, ...)
 {
 	va_list args;
 
