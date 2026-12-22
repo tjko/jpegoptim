@@ -1655,6 +1655,53 @@ int wait_for_worker(FILE *log_fh)
 #endif
 
 
+#ifdef HAVE_SANDBOX
+/* Allow access to a file, and to the directory where it gets replaced
+   (unless there is a separate destination directory, or nothing is written). */
+static void sandbox_allow_file(const char *filename)
+{
+	char dir[MAXPATHLEN + 1];
+
+	if (*filename == 0)
+		return;
+	sandbox_allow_read(filename);
+	if (!noaction && !stdout_mode && !dest && splitdir(filename, dir, sizeof(dir)))
+		sandbox_allow_write(dir);
+}
+
+static void sandbox_allow_dest(const char *dest_path)
+{
+	if (!noaction && !stdout_mode && dest)
+		sandbox_allow_write(dest_path);
+}
+
+/* Limit access to only the files that are going to be processed. */
+static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *dest_path)
+{
+	char namebuf[MAXPATHLEN + 2];
+	struct stat st;
+	off_t pos;
+
+	if (!files_from) {
+		for (; arg_idx < argc; arg_idx++)
+			sandbox_allow_file(argv[arg_idx]);
+	} else if (fstat(fileno(files_from), &st) == 0 && S_ISREG(st.st_mode)
+		   && (pos = ftello(files_from)) >= 0) {
+		while (fgetstr(namebuf, sizeof(namebuf), files_from))
+			sandbox_allow_file(namebuf);
+		clearerr(files_from);
+		if (fseeko(files_from, pos, SEEK_SET) != 0)
+			fatal("cannot rewind list of files");
+	} else {
+		/* names are not known beforehand, when reading them from a pipe... */
+		sandbox_allow_file("/");
+	}
+	sandbox_allow_dest(dest_path);
+	sandbox_enter();
+}
+#endif
+
+
 #ifndef BUILD_FOR_OSS_FUZZ // Libfuzzer provides its own fuzzer
 /****************************************************************************/
 int main(int argc, char **argv)
@@ -1717,6 +1764,9 @@ int main(int argc, char **argv)
 
 	if (stdin_mode) {
 		/* Process just one file, if source is stdin... */
+#ifdef HAVE_SANDBOX
+		sandbox_enter();
+#endif
 		res = optimize(stderr, NULL, NULL, NULL, &file_stat, NULL, NULL,
 			auto_mode, all_normal, all_progressive);
 		return (res == 0 ? 0 : 1);
@@ -1730,6 +1780,12 @@ int main(int argc, char **argv)
 		exit(1);
 	}
 
+
+#ifdef HAVE_SANDBOX
+	/* When using workers, each worker limits itself to the file it is processing... */
+	if (max_workers <= 1)
+		sandbox_all_files(argc, argv, arg_idx, dest_path);
+#endif
 
 	/* Main loop to process input files */
 	do {
@@ -1812,6 +1868,11 @@ int main(int argc, char **argv)
 
 				if (!(p = fdopen(pipe_fd[1],"w")))
 					fatal("worker: fdopen failed");
+#ifdef HAVE_SANDBOX
+				sandbox_allow_file(filename);
+				sandbox_allow_dest(dest_path);
+				sandbox_enter();
+#endif
 
 				res = optimize(p, filename, newname, tmpdir, &file_stat, &rate, &saved,
 					auto_mode, all_normal, all_progressive);

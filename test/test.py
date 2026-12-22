@@ -25,6 +25,8 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
+import time
 import unittest
 
 try:
@@ -279,6 +281,37 @@ class JpegoptimTests(unittest.TestCase):
             self.assertEqual(original, f.read())
         # no leftover backup (or temporary) files
         self.assertEqual(['photo.jpg'], os.listdir('tmp/diskfull'))
+
+    @unittest.skipUnless(sys.platform == 'linux', 'sandbox is only supported on Linux')
+    def test_sandbox(self):
+        """test that the sandbox is entered before reading the image"""
+        with open(self.program, 'rb') as f:
+            program = f.read()
+        if b'sandbox: landlock' not in program:
+            self.skipTest('sandbox is not included in this program')
+        seccomp = '2' if b'sandbox: landlock seccomp' in program else '0'
+        with open('jpegoptim_test1.jpg', 'rb') as f:
+            image = f.read()
+
+        # Program waits for rest of the image, after the first part has been sent...
+        with subprocess.Popen([self.program, '--stdin', '--stdout'], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            proc.stdin.write(image[:1000])
+            proc.stdin.flush()
+            status = {}
+            for _ in range(100):
+                with open(f'/proc/{proc.pid}/status', encoding='utf-8') as f:
+                    status = dict(line.split() for line in f if len(line.split()) == 2)
+                if status.get('NoNewPrivs:') == '1' and status.get('Seccomp:') == seccomp:
+                    break
+                time.sleep(0.05)
+            output, _ = proc.communicate(image[1000:])
+
+        self.assertEqual('1', status.get('NoNewPrivs:'))
+        if seccomp == '2':
+            self.assertEqual('2', status.get('Seccomp:'))
+        self.assertEqual(0, proc.returncode)
+        self.assertEqual(b'\xff\xd8', output[:2])
 
 
 if __name__ == '__main__':

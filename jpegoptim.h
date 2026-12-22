@@ -97,6 +97,26 @@ void jpegoptim_warn(const char *format, ...);
 /* stripai.c */
 int strip_ai_markers(struct jpeg_decompress_struct *dinfo);
 
+/* sandbox.c */
+#if defined(__SANITIZE_ADDRESS__)
+#define NO_SANDBOX 1 /* leak checking at exit needs more access */
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NO_SANDBOX 1
+#endif
+#endif
+#if defined(__linux__) && !defined(NO_SANDBOX) && !defined(BUILD_FOR_OSS_FUZZ)
+#include <sys/syscall.h>
+#ifdef SYS_landlock_create_ruleset
+#define HAVE_SANDBOX 1
+#endif
+#endif
+#ifdef HAVE_SANDBOX
+void sandbox_allow_read(const char *path);
+void sandbox_allow_write(const char *dir);
+void sandbox_enter(void);
+#endif
+
 /* jpegdest.c */
 void jpeg_memory_dest (j_compress_ptr cinfo, unsigned char * volatile *bufptr,
 		size_t *bufsizeptr, size_t incsize);
