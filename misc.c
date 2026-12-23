@@ -373,15 +373,33 @@ char *fgetstr(char *s, size_t size, FILE *stream)
 }
 
 
+static const char *last_separator(const char *pathname)
+{
+	const char *s = strrchr(pathname, DIR_SEPARATOR_C);
+#ifdef WIN32
+	/* Windows accepts '/' as well, and a drive letter can be followed
+	   by a relative name ("C:file.jpg")... */
+	const char *alt = strrchr(pathname, '/');
+
+	if (alt && (!s || alt > s))
+		s = alt;
+	if (!s && pathname[0] && pathname[1] == ':')
+		s = pathname + 1;
+#endif
+
+	return s;
+}
+
+
 char *splitdir(const char *pathname, char *buf, size_t size)
 {
-	char *s;
+	const char *s;
 	int len = 0;
 
 	if (!pathname || !buf || size < 1)
 		return NULL;
 
-	if ((s = strrchr(pathname, DIR_SEPARATOR_C)))
+	if ((s = last_separator(pathname)))
 		len = (s - pathname) + 1;
 	if (len >= size)
 		return NULL;
@@ -401,7 +419,7 @@ char *splitname(const char *pathname, char *buf, size_t size)
 	if (!pathname || !buf || size < 1)
 		return NULL;
 
-	if ((s = strrchr(pathname, DIR_SEPARATOR_C)))
+	if ((s = last_separator(pathname)))
 		s++;
 	else
 		s=pathname;
