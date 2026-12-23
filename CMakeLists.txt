@@ -343,7 +343,7 @@ endif()
 if(USE_MOZJPEG)
 
     # Link with mozjpeg.
-    # Version tree: https://github.com/mozilla/mozjpeg/tree/fd569212597dcc249752bd38ea58a4e2072da24f
+    # Pinned to the commit of the v4.1.5 tag: https://github.com/mozilla/mozjpeg/tree/6c9f0897afa1c2738d7222a0a9ab49e8b536a267
 
     include(ExternalProject)
 
@@ -360,7 +360,7 @@ if(USE_MOZJPEG)
 
     ExternalProject_Add(mozjpeg_lib
          GIT_REPOSITORY https://github.com/mozilla/mozjpeg.git
-         GIT_TAG v4.1.5
+         GIT_TAG 6c9f0897afa1c2738d7222a0a9ab49e8b536a267
          PREFIX ${CMAKE_CURRENT_BINARY_DIR}/mozjpeg
          CMAKE_ARGS -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX:PATH=${CMAKE_CURRENT_BINARY_DIR}/mozjpeg -DPNG_SUPPORTED=0 -DWITH_TURBOJPEG=0 -DENABLE_SHARED=0 ${ARITH_FLAGS} ${MOZJPEG_EXTENDED_CMAKE_FLAGS}
     )
