@@ -157,6 +157,19 @@ class JpegoptimTests(unittest.TestCase):
                                     directory='tmp/broken', check=False)
         self.assertRegex(output, r'\s\[WARNING\]\s.*\sskipped\.\s*$')
 
+    def test_quiet(self):
+        """test quiet mode"""
+        # check that this image has a marker that is printed without --quiet
+        output, _ = self.run_test(['-n', 'jpegoptim_test1.jpg'])
+        self.assertIn('Exif', output)
+
+        output, _ = self.run_test(['-n', '--quiet', 'jpegoptim_test1.jpg'])
+        self.assertEqual('', output)
+
+        # CSV output has no markers either
+        output, _ = self.run_test(['-n', '--csv', 'jpegoptim_test1.jpg'])
+        self.assertRegex(output, r'^jpegoptim_test1\.jpg,\d+x\d+,24bit,P,[\d,.]+,optimized\s*$')
+
     def make_image(self, name, *segments):
         """create an already optimized test image with the given markers"""
         with open('jpegoptim_test2.jpg', 'rb') as f:
