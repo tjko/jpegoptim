@@ -1016,7 +1016,7 @@ retry_point:
 	if (marker_in_count < 0)
 		goto abort_decompress;
 	if (!retry) {
-		if (!csv)
+		if (!quiet_mode)
 			fprintf(log_fh,"%s",marker_str);
 		if (verbose_mode > 1)
 			fprintf(log_fh," (%d markers found with total size of %u bytes)",
