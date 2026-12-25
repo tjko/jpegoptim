@@ -295,7 +295,7 @@ void print_usage(void)
 		"                    Keep old file if the gain is below a threshold (%%)\n"
 #ifdef PARALLEL_PROCESSING
 		"  -w<max>, --workers=<max>\n"
-		"                    Set maximum number of parallel threads (default is 1)\n"
+		"                    Set maximum number of parallel processes (default is 1)\n"
 #endif
 		"  -b, --csv         Print progress info in CSV format\n"
 		"  -o, --overwrite   Overwrite target file even if it exists (meaningful\n"
@@ -319,7 +319,7 @@ void print_usage(void)
 		"  --strip-jfif      Strip JFIF markers from output file\n"
 		"  --strip-jfxx      Strip JFXX (JFIF Extension) markers from output file\n"
 		"  --strip-mpf       Strip MPF (Multi-Picture Format) markers\n"
-		"  --strip-xmp       Strip XMP markers markers from output file\n"
+		"  --strip-xmp       Strip XMP markers from output file\n"
 		"  --strip-ai        Strip metadata telling the image was generated or edited\n"
 		"                    with AI: C2PA manifests (Content Credentials), IPTC\n"
 		"                    digital source type and generation parameters\n"
@@ -334,7 +334,7 @@ void print_usage(void)
 		"  --keep-jfif       Preserve JFIF markers\n"
 		"  --keep-jfxx       Preserve JFXX (JFIF Extension) markers\n"
 		"  --keep-mpf        Preserve MPF (Multi-Picture Format) markers\n"
-		"  --keep-xmp        Preserve XMP markers markers\n"
+		"  --keep-xmp        Preserve XMP markers\n"
 		"  --keep-hdr        Preserve HDR (UltraHDR and Active HDR) markers\n"
 		"\n"
 		"  --all-normal      Force all output files to be non-progressive\n"
