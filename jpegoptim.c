@@ -103,10 +103,12 @@ typedef struct my_error_mgr * my_error_ptr;
 struct worker {
 	pid_t pid;
 	int   read_pipe;
+	char  *filename;
 };
 struct worker *workers;
 int worker_count = 0;
 #endif
+int worker_mode = 0;	/* set in worker processes */
 
 
 int verbose_mode = 0;
@@ -268,6 +270,15 @@ METHODDEF(void) my_output_message (j_common_ptr cinfo)
 
 	global_error_counter++;
 	strncopy(last_error, buffer, sizeof(last_error));
+}
+
+
+/* Not done in workers: the parent takes one with output as finished and
+   waits for it, leaving the slots of others idle. */
+static void flush_log(FILE *log_fh)
+{
+	if (!worker_mode)
+		fflush(log_fh);
 }
 
 
@@ -924,7 +935,7 @@ retry_point:
 			} else {
 				fprintf(log_fh, "%s ", (filename ? filename : "stdin"));
 			}
-			fflush(log_fh);
+			flush_log(log_fh);
 		}
 
 		if (stdin_mode || stdout_mode) {
@@ -968,7 +979,7 @@ retry_point:
 			fprintf(log_fh,csv ? "%dx%d,%dbit,%c," : "%dx%d %dbit %c ",(int)dinfo.image_width,
 				(int)dinfo.image_height,(int)dinfo.num_components*8,
 				(dinfo.progressive_mode?'P':'N'));
-			fflush(log_fh);
+			flush_log(log_fh);
 		}
 	}
 
@@ -1021,7 +1032,7 @@ retry_point:
 		if (verbose_mode > 1)
 			fprintf(log_fh," (%d markers found with total size of %u bytes)",
 				marker_in_count,marker_in_size);
-		fflush(log_fh);
+		flush_log(log_fh);
 	}
 	if (strip_ai) {
 		int n = strip_ai_markers(&dinfo);
@@ -1068,7 +1079,7 @@ retry_point:
 		}
 		if (!quiet_mode) {
 			fprintf(log_fh,(global_error_counter==0 ? " [OK] " : " [WARNING] "));
-			fflush(log_fh);
+			flush_log(log_fh);
 		}
 
 		if (nofix_mode && global_error_counter != 0) {
@@ -1643,9 +1654,11 @@ int wait_for_worker(FILE *log_fh)
 			warn("worker[%d] failed with status: %d", pid, e);
 		}
 	} else {
-		fatal("worker[%d] killed", pid);
+		fatal("worker[%d] killed while processing: %s", pid, w->filename);
 	}
 
+	free(w->filename);
+	w->filename = NULL;
 	w->pid = -1;
 	w->read_pipe = -1;
 	worker_count --;
@@ -1805,6 +1818,7 @@ int main(int argc, char **argv)
 				fatal("fork() failed");
 			if (pid == 0) {
 				/* Child process starts here... */
+				worker_mode = 1;
 				if (files_from)
 					fclose(files_from);
 				close(pipe_fd[0]);
@@ -1835,6 +1849,8 @@ int main(int argc, char **argv)
 					fatal("no space to start a new worker (%d)", worker_count);
 				w->pid = pid;
 				w->read_pipe = pipe_fd[0];
+				if (!(w->filename = strdup(filename)))
+					fatal("not enough memory");
 				worker_count++;
 				if (verbose_mode > 0)
 					fprintf(log_fh, "worker[%d] [slot=%d] started\n", pid, j);;
