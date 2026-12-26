@@ -170,6 +170,17 @@ class JpegoptimTests(unittest.TestCase):
         output, _ = self.run_test(['-n', '--csv', 'jpegoptim_test1.jpg'])
         self.assertRegex(output, r'^jpegoptim_test1\.jpg,\d+x\d+,24bit,P,[\d,.]+,optimized\s*$')
 
+    def test_dest_forward_slashes(self):
+        """test that -d works when the input path uses forward slashes"""
+        os.makedirs('tmp/slash_src', exist_ok=True)
+        shutil.copyfile('jpegoptim_test1.jpg', 'tmp/slash_src/photo.jpg')
+        self.run_test(['tmp/slash_src/photo.jpg'], directory='tmp/slash_dst')
+        self.assertTrue(os.path.exists('tmp/slash_dst/photo.jpg'))
+        # the source file must be left alone
+        self.assertEqual(os.path.getsize('jpegoptim_test1.jpg'),
+                         os.path.getsize('tmp/slash_src/photo.jpg'))
+        self.assertEqual(['photo.jpg'], os.listdir('tmp/slash_src'))
+
     def make_image(self, name, *segments):
         """create an already optimized test image with the given markers"""
         with open('jpegoptim_test2.jpg', 'rb') as f:
