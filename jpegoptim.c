@@ -1232,6 +1232,12 @@ binary_search_loop:
 			/* Explicitly disable progressive mode. */
 			cinfo.scan_info = NULL;
 			cinfo.num_scans = 0;
+#ifdef HAVE_JINT_DC_SCAN_OPT_MODE
+			/* MozJPEG leaves this on if cinfo was used for a progressive
+			   image before, and then reads scans it has already freed. */
+			if (jpeg_c_bool_param_supported(&cinfo, JBOOLEAN_OPTIMIZE_SCANS))
+				jpeg_c_set_bool_param(&cinfo, JBOOLEAN_OPTIMIZE_SCANS, FALSE);
+#endif
 		} else if (all_progressive || dinfo.progressive_mode) {
 			/* Enable progressive mode. */
 			jpeg_simple_progression(&cinfo);
