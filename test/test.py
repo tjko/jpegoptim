@@ -20,11 +20,15 @@
 
 """jpegoptim unit tester"""
 
+import ctypes
+import errno
 import os
 import shutil
 import signal
 import struct
 import subprocess
+import sys
+import time
 import unittest
 
 try:
@@ -279,6 +283,55 @@ class JpegoptimTests(unittest.TestCase):
             self.assertEqual(original, f.read())
         # no leftover backup (or temporary) files
         self.assertEqual(['photo.jpg'], os.listdir('tmp/diskfull'))
+
+    def process_status(self, pid):
+        """read status of a process"""
+        with open(f'/proc/{pid}/status', encoding='utf-8') as f:
+            lines = [line.split() for line in f]
+        return {x[0]: int(x[1]) for x in lines if len(x) == 2 and x[1].isdigit()}
+
+    @unittest.skipUnless(sys.platform == 'linux', 'sandbox is only supported on Linux')
+    def test_sandbox(self):
+        """test that the sandbox is entered before reading the image"""
+        with open(self.program, 'rb') as f:
+            program = f.read()
+        if b'sandbox: landlock' not in program:
+            self.skipTest('sandbox is not included in this program')
+        # Trying to install a missing filter fails with EFAULT, if filters are supported...
+        seccomp = False
+        if b'sandbox: landlock seccomp' in program:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.prctl(22, 2, None, 0, 0)  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+            seccomp = ctypes.get_errno() == errno.EFAULT
+        # Filters can be inherited (in a container for example), but older kernels
+        # do not tell the number of them...
+        inherited = self.process_status('self')
+        if 'NoNewPrivs:' not in inherited:
+            self.skipTest('kernel does not report status of the sandbox')
+        expected = {'NoNewPrivs:': 1}
+        if seccomp and 'Seccomp_filters:' in inherited:
+            expected['Seccomp_filters:'] = inherited['Seccomp_filters:'] + 1
+        elif seccomp:
+            expected['Seccomp:'] = 2
+        with open('jpegoptim_test1.jpg', 'rb') as f:
+            image = f.read()
+
+        # Program waits for rest of the image, after the first part has been sent...
+        with subprocess.Popen([self.program, '--stdin', '--stdout'], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            proc.stdin.write(image[:1000])
+            proc.stdin.flush()
+            for _ in range(100):
+                status = self.process_status(proc.pid)
+                status = {key: status.get(key) for key in expected}
+                if status == expected:
+                    break
+                time.sleep(0.05)
+            output, _ = proc.communicate(image[1000:])
+
+        self.assertEqual(expected, status)
+        self.assertEqual(0, proc.returncode)
+        self.assertEqual(b'\xff\xd8', output[:2])
 
 
 if __name__ == '__main__':

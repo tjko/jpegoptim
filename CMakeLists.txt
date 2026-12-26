@@ -93,6 +93,7 @@ set(SOURCE_FILES
     jpegmpf.c
     misc.c
     stripai.c
+    sandbox.c
     )
 source_group("Source Files" FILES ${SOURCE_FILES})
 
