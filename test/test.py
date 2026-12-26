@@ -382,6 +382,31 @@ class JpegoptimTests(unittest.TestCase):
                                   directory='tmp/auto')
         self.assertRegex(output, r'\(retry w/normal\).*-->')
 
+    def test_auto_mode_lossy(self):
+        """test that lossy auto-mode gives the smaller one of normal and progressive"""
+        def optimize(source, *args):
+            self.run_test(['-f', *args, source], directory='tmp/auto_lossy/out')
+            with open('tmp/auto_lossy/out/jpegoptim_test2.jpg', 'rb') as f:
+                return f.read()
+
+        for mode in ('normal', 'progressive'):
+            directory = f'tmp/auto_lossy/{mode}'
+            self.run_test(['-f', f'--all-{mode}', 'jpegoptim_test2.jpg'], directory=directory)
+            source = f'{directory}/jpegoptim_test2.jpg'
+            # with higher qualities the image gets larger and lossless is used instead
+            for quality in (20, 50, 70):
+                with self.subTest(mode=mode, quality=quality):
+                    normal = optimize(source, '--all-normal', f'-m{quality}')
+                    progressive = optimize(source, '--all-progressive', f'-m{quality}')
+                    auto = optimize(source, '--auto-mode', f'-m{quality}')
+                    smaller = min(normal, progressive, key=len)
+                    if mode == 'progressive':
+                        self.assertEqual(smaller, auto)
+                    else:
+                        # MozJPEG gives a slightly different progressive image
+                        # when a normal one was compressed before it
+                        self.assertAlmostEqual(len(smaller), len(auto), delta=len(smaller) // 100)
+
     @unittest.skipUnless(resource is not None and hasattr(signal, 'SIGXFSZ'),
                          'file size limits not supported on this platform')
     def test_preserve_perms_write_failure(self):

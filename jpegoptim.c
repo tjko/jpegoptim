@@ -874,6 +874,7 @@ int optimize(FILE *log_fh, const char *filename, const char *newname,
 	int retry_count = 0;
 	int retry = 0;
 	int ai_stripped = 0;
+	int keep_decoded = 0;
 	int res = -1;
 
 	jpeg_log_fh = log_fh;
@@ -1103,6 +1104,8 @@ retry_point:
 		}
 	}
 
+
+compress_point:
 
 	/* Prepare to compress... */
 	if (setjmp(jcerr.setjmp_buffer)) {
@@ -1349,8 +1352,13 @@ check_target_size:
 		}
 	}
 
-	jpeg_finish_decompress(&dinfo);
-	free_line_buf(&buf, dinfo.output_height);
+	/* Auto-mode compresses the original image again (--retry has replaced
+	   it by now with its own output) */
+	keep_decoded = (auto_mode && !retry && !retry_mode);
+	if (!keep_decoded) {
+		jpeg_finish_decompress(&dinfo);
+		free_line_buf(&buf, dinfo.output_height);
+	}
 
 	if (retry_mode) {
 		if ((retry == 0 || retry == 2) && quality >= 0 && outsize <= insize) {
@@ -1402,6 +1410,8 @@ check_target_size:
 			retry = 3;
 			if (verbose_mode)
 				fprintf(log_fh, "(retry w/%s) ", (newmode ? "progressive" : "normal"));
+			if (keep_decoded)
+				goto compress_point;
 			goto retry_point;
 		} else {
 			if (verbose_mode > 1)
