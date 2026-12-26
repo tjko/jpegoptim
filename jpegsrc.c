@@ -33,7 +33,8 @@
 
 #include "jpegoptim.h"
 
-#define STDIO_BUFFER_SIZE 4096
+/* must not be larger than the incsize given to jpeg_custom_src() */
+#define STDIO_BUFFER_SIZE 65536
 
 
 /* Custom jpeg source manager object */
