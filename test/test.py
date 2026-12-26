@@ -20,6 +20,8 @@
 
 """jpegoptim unit tester"""
 
+import ctypes
+import errno
 import os
 import shutil
 import signal
@@ -282,6 +284,12 @@ class JpegoptimTests(unittest.TestCase):
         # no leftover backup (or temporary) files
         self.assertEqual(['photo.jpg'], os.listdir('tmp/diskfull'))
 
+    def process_status(self, pid):
+        """read status of a process"""
+        with open(f'/proc/{pid}/status', encoding='utf-8') as f:
+            lines = [line.split() for line in f]
+        return {x[0]: int(x[1]) for x in lines if len(x) == 2 and x[1].isdigit()}
+
     @unittest.skipUnless(sys.platform == 'linux', 'sandbox is only supported on Linux')
     def test_sandbox(self):
         """test that the sandbox is entered before reading the image"""
@@ -289,7 +297,22 @@ class JpegoptimTests(unittest.TestCase):
             program = f.read()
         if b'sandbox: landlock' not in program:
             self.skipTest('sandbox is not included in this program')
-        seccomp = '2' if b'sandbox: landlock seccomp' in program else '0'
+        # Trying to install a missing filter fails with EFAULT, if filters are supported...
+        seccomp = False
+        if b'sandbox: landlock seccomp' in program:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.prctl(22, 2, None, 0, 0)  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+            seccomp = ctypes.get_errno() == errno.EFAULT
+        # Filters can be inherited (in a container for example), but older kernels
+        # do not tell the number of them...
+        inherited = self.process_status('self')
+        if 'NoNewPrivs:' not in inherited:
+            self.skipTest('kernel does not report status of the sandbox')
+        expected = {'NoNewPrivs:': 1}
+        if seccomp and 'Seccomp_filters:' in inherited:
+            expected['Seccomp_filters:'] = inherited['Seccomp_filters:'] + 1
+        elif seccomp:
+            expected['Seccomp:'] = 2
         with open('jpegoptim_test1.jpg', 'rb') as f:
             image = f.read()
 
@@ -298,18 +321,15 @@ class JpegoptimTests(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             proc.stdin.write(image[:1000])
             proc.stdin.flush()
-            status = {}
             for _ in range(100):
-                with open(f'/proc/{proc.pid}/status', encoding='utf-8') as f:
-                    status = dict(line.split() for line in f if len(line.split()) == 2)
-                if status.get('NoNewPrivs:') == '1' and status.get('Seccomp:') == seccomp:
+                status = self.process_status(proc.pid)
+                status = {key: status.get(key) for key in expected}
+                if status == expected:
                     break
                 time.sleep(0.05)
             output, _ = proc.communicate(image[1000:])
 
-        self.assertEqual('1', status.get('NoNewPrivs:'))
-        if seccomp == '2':
-            self.assertEqual('2', status.get('Seccomp:'))
+        self.assertEqual(expected, status)
         self.assertEqual(0, proc.returncode)
         self.assertEqual(b'\xff\xd8', output[:2])
 
