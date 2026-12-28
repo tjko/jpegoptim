@@ -103,10 +103,12 @@ typedef struct my_error_mgr * my_error_ptr;
 struct worker {
 	pid_t pid;
 	int   read_pipe;
+	char  *filename;
 };
 struct worker *workers;
 int worker_count = 0;
 #endif
+int worker_mode = 0;	/* set in worker processes */
 
 
 int verbose_mode = 0;
@@ -268,6 +270,15 @@ METHODDEF(void) my_output_message (j_common_ptr cinfo)
 
 	global_error_counter++;
 	strncopy(last_error, buffer, sizeof(last_error));
+}
+
+
+/* Not done in workers: the parent takes one with output as finished and
+   waits for it, leaving the slots of others idle. */
+static void flush_log(FILE *log_fh)
+{
+	if (!worker_mode)
+		fflush(log_fh);
 }
 
 
@@ -851,6 +862,9 @@ int optimize(FILE *log_fh, const char *filename, const char *newname,
 	int64_t infilesize = 0;
 	int64_t insize = 0, outsize = 0, lastsize = 0;
 	int oldquality, searchdone;
+	int64_t tried[101] = { 0 };	/* output sizes by quality, for -S */
+	int out_quality = -1;		/* quality of the image in outbuffer */
+	int tmp_quality = -1;		/* quality of the image in tmpbuffer */
 	double ratio;
 	size_t last_retry_size = 0;
 	int retry_count = 0;
@@ -924,7 +938,7 @@ retry_point:
 			} else {
 				fprintf(log_fh, "%s ", (filename ? filename : "stdin"));
 			}
-			fflush(log_fh);
+			flush_log(log_fh);
 		}
 
 		if (stdin_mode || stdout_mode) {
@@ -968,7 +982,7 @@ retry_point:
 			fprintf(log_fh,csv ? "%dx%d,%dbit,%c," : "%dx%d %dbit %c ",(int)dinfo.image_width,
 				(int)dinfo.image_height,(int)dinfo.num_components*8,
 				(dinfo.progressive_mode?'P':'N'));
-			fflush(log_fh);
+			flush_log(log_fh);
 		}
 	}
 
@@ -1021,7 +1035,7 @@ retry_point:
 		if (verbose_mode > 1)
 			fprintf(log_fh," (%d markers found with total size of %u bytes)",
 				marker_in_count,marker_in_size);
-		fflush(log_fh);
+		flush_log(log_fh);
 	}
 	if (strip_ai) {
 		int n = strip_ai_markers(&dinfo);
@@ -1068,7 +1082,7 @@ retry_point:
 		}
 		if (!quiet_mode) {
 			fprintf(log_fh,(global_error_counter==0 ? " [OK] " : " [WARNING] "));
-			fflush(log_fh);
+			flush_log(log_fh);
 		}
 
 		if (nofix_mode && global_error_counter != 0) {
@@ -1115,6 +1129,31 @@ retry_point:
 
 
 binary_search_loop:
+
+	if (target_size != 0 && !retry) {
+		if (quality == tmp_quality) {
+			unsigned char *b = outbuffer;
+			size_t s = outbuffersize;
+
+			outbuffer = tmpbuffer;
+			outbuffersize = tmpbuffersize;
+			tmpbuffer = b;
+			tmpbuffersize = s;
+			tmp_quality = out_quality;
+			out_quality = quality;
+		}
+		if (tried[quality] > 0) {
+			outsize = tried[quality];
+			goto check_target_size;
+		}
+		/* Keep the previous image, the search often returns to it */
+		if (tmpbuffer)
+			free(tmpbuffer);
+		tmpbuffer = outbuffer;
+		tmpbuffersize = outbuffersize;
+		tmp_quality = out_quality;
+		outbuffer = NULL;
+	}
 
 	/* Allocate memory buffer that should be large enough to store the output JPEG... */
 	if (outbuffer)
@@ -1220,7 +1259,12 @@ binary_search_loop:
 	outsize = outbuffersize + extrabuffersize;
 	if (verbose_mode > 2)
 		fprintf(log_fh, " (output image size: %"PRId64" (%lu))", outsize, extrabuffersize);
+	if (target_size != 0 && !retry) {
+		tried[quality] = outsize;
+		out_quality = quality;
+	}
 
+check_target_size:
 	if (target_size != 0 && !retry) {
 		/* Perform (binary) search to try to reach target file size... */
 
@@ -1247,6 +1291,11 @@ binary_search_loop:
 					quality = oldquality;
 					goto binary_search_loop;
 				}
+			}
+			if (out_quality != quality) {
+				/* Only the size is known, the image is gone */
+				tried[quality] = 0;
+				goto binary_search_loop;
 			}
 			if (verbose_mode)
 				fprintf(log_fh," ");
@@ -1643,9 +1692,11 @@ int wait_for_worker(FILE *log_fh)
 			warn("worker[%d] failed with status: %d", pid, e);
 		}
 	} else {
-		fatal("worker[%d] killed", pid);
+		fatal("worker[%d] killed while processing: %s", pid, w->filename);
 	}
 
+	free(w->filename);
+	w->filename = NULL;
 	w->pid = -1;
 	w->read_pipe = -1;
 	worker_count --;
@@ -1865,6 +1916,7 @@ int main(int argc, char **argv)
 				fatal("fork() failed");
 			if (pid == 0) {
 				/* Child process starts here... */
+				worker_mode = 1;
 				if (files_from)
 					fclose(files_from);
 				close(pipe_fd[0]);
@@ -1900,6 +1952,8 @@ int main(int argc, char **argv)
 					fatal("no space to start a new worker (%d)", worker_count);
 				w->pid = pid;
 				w->read_pipe = pipe_fd[0];
+				if (!(w->filename = strdup(filename)))
+					fatal("not enough memory");
 				worker_count++;
 				if (verbose_mode > 0)
 					fprintf(log_fh, "worker[%d] [slot=%d] started\n", pid, j);;

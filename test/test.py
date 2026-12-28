@@ -23,11 +23,13 @@
 import ctypes
 import errno
 import os
+import re
 import shutil
 import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -149,6 +151,39 @@ class JpegoptimTests(unittest.TestCase):
         output, _ = self.run_test(['-n', 'tmp/lossy/jpegoptim_test1.jpg'], check=False)
         self.assertRegex(output, r'\s\[OK\]\s.*\sskipped\.\s*$')
 
+    def test_size_search(self):
+        """test that the --size search keeps the last two images and reuses them"""
+        for target in ('30%', '50%'):
+            with self.subTest(target=target):
+                output, _ = self.run_test(['-v', '-v', '-v', '-S', target, 'jpegoptim_test1.jpg'],
+                                          directory='tmp/size')
+                # qualities in the order they were tried, and which ones were compressed
+                steps = [[100, False]]
+                sizes = {}
+                for match in re.finditer(r'\((?:try|revert to) (\d+)\)|\(output image size: (\d+)',
+                                         output):
+                    if match.group(1):
+                        steps.append([int(match.group(1)), False])
+                    else:
+                        steps[-1][1] = True
+                        sizes[steps[-1][0]] = int(match.group(2))
+
+                compressed = []
+                for number, (quality, done) in enumerate(steps):
+                    if quality not in compressed:
+                        self.assertTrue(done)
+                    elif done:
+                        # only the selected quality, when its image is gone
+                        self.assertEqual(len(steps) - 1, number)
+                        self.assertNotIn(quality, compressed[-2:])
+                    if done:
+                        compressed.append(quality)
+
+                # the output is the image of the selected quality
+                size = int(re.search(r'--> (\d+) bytes', output).group(1))
+                self.assertEqual(sizes[steps[-1][0]], size)
+                self.assertEqual(size, os.path.getsize('tmp/size/jpegoptim_test1.jpg'))
+
     def test_optimized(self):
         """test already optimized image"""
         output, _ = self.run_test(['jpegoptim_test2.jpg'],
@@ -173,6 +208,47 @@ class JpegoptimTests(unittest.TestCase):
         # CSV output has no markers either
         output, _ = self.run_test(['-n', '--csv', 'jpegoptim_test1.jpg'])
         self.assertRegex(output, r'^jpegoptim_test1\.jpg,\d+x\d+,24bit,P,[\d,.]+,optimized\s*$')
+
+    def test_dest_forward_slashes(self):
+        """test that -d works when the input path uses forward slashes"""
+        os.makedirs('tmp/slash_src', exist_ok=True)
+        shutil.copyfile('jpegoptim_test1.jpg', 'tmp/slash_src/photo.jpg')
+        paths = ['tmp/slash_src/photo.jpg']
+        if os.name == 'nt':
+            paths.append(r'tmp\slash_src/photo.jpg')
+        for path in paths:
+            with self.subTest(path=path):
+                shutil.rmtree('tmp/slash_dst', ignore_errors=True)
+                self.run_test([path], directory='tmp/slash_dst')
+                self.assertTrue(os.path.isfile('tmp/slash_dst/photo.jpg'))
+        # the source file must be left alone
+        self.assertEqual(os.path.getsize('jpegoptim_test1.jpg'),
+                         os.path.getsize('tmp/slash_src/photo.jpg'))
+        self.assertEqual(['photo.jpg'], os.listdir('tmp/slash_src'))
+
+    def test_inplace_forward_slashes(self):
+        """test that the temporary file is created next to the input file"""
+        os.makedirs('tmp/slash_inplace', exist_ok=True)
+        shutil.copyfile('jpegoptim_test1.jpg', 'tmp/slash_inplace/photo.jpg')
+        output, _ = self.run_test(['-vv', 'tmp/slash_inplace/photo.jpg'])
+        self.assertIn(' to file: tmp/slash_inplace/jpegoptim-', output)
+
+    def test_drive_relative(self):
+        """test drive-relative input paths (C:file.jpg) with and without -d"""
+        drive = os.path.splitdrive(os.getcwd())[0]
+        if len(drive) != 2:
+            self.skipTest('needs a drive letter')
+        shutil.rmtree('tmp/drive_dst', ignore_errors=True)
+        self.run_test([drive + 'jpegoptim_test1.jpg'], directory='tmp/drive_dst')
+        self.assertEqual(['jpegoptim_test1.jpg'], os.listdir('tmp/drive_dst'))
+
+        # the file has to be in the current directory
+        fd, path = tempfile.mkstemp(suffix='.jpg', dir='.')
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        shutil.copyfile('jpegoptim_test1.jpg', path)
+        output, _ = self.run_test(['-vv', drive + os.path.basename(path)])
+        self.assertIn(f' to file: {drive}jpegoptim-', output)
 
     def make_image(self, name, *segments):
         """create an already optimized test image with the given markers"""

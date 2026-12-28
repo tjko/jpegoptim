@@ -38,20 +38,20 @@ Options offered by
 .I jpegoptim
 are the following:
 .TP 0.6i
-.B -d<path>, --dest=<path>
+.B \-d<path>, \-\-dest=<path>
 Sets alternative destination directory where to save optimized files
 (default is to overwrite the originals). Please note that unchanged files
 won't be added to the destination directory. This means if the source
 file can't be compressed, no file will be created in the destination path.
 .TP 0.6i
-.B -f, --force
+.B \-f, \-\-force
 Force optimization, even if the result would be larger than the original
 file.
 .TP 0.6i
-.B -h, --help
+.B \-h, \-\-help
 Displays short usage information and exits.
 .TP 0.6i
-.B -m<quality>, --max=<quality>
+.B \-m<quality>, \-\-max=<quality>
 Sets the maximum image quality factor (disables lossless optimization
 mode, which is by default enabled). This option will reduce quality
 of those source files that were saved using higher quality setting.
@@ -61,33 +61,33 @@ lossless optimization method.
 
 Valid values for quality parameter are: 0 - 100
 .TP 0.6i
-.B -n, --noaction
+.B \-n, \-\-noaction
 Don't really optimize files, just print results.
 .TP 0.6i
-.B -S<size>, --size=<size>
+.B \-S<size>, \-\-size=<size>
 Try to optimize file to given size (disables lossless
 optimization mode). Target size is specified either in
 kilobytes (1 - n) or as percentage (1% - 99%) of the original file size.
 .TP 0.6i
-.B -T<threshold>, --threshold=<threshold>
+.B \-T<threshold>, \-\-threshold=<threshold>
 Keep the file unchanged if the compression gain is lower than the threshold (%).
 
 Valid values for threshold are: 0 - 100
 .TP 0.6i
-.B -w<max>, --workers=<max>
+.B \-w<max>, \-\-workers=<max>
 Set the maximum number of parallel processes to launch. (Default is 1)
 
 .TP 0.6i
-.B -b, --csv
+.B \-b, \-\-csv
 Print progress info in CSV format.
 .TP 0.6i
-.B -o, --overwrite
-Overwrite target file even if it exists (when using -d option).
+.B \-o, \-\-overwrite
+Overwrite target file even if it exists (when using \-d option).
 .TP 0.6i
-.B -p, --preserve
+.B \-p, \-\-preserve
 Preserve file modification times.
 .TP 0.6i
-.B -P, --preserve-perms
+.B \-P, \-\-preserve\-perms
 Preserve file permissions (owner/group) by overwriting the original file. This is
 slightly less safe than the default mode of operation (where new file is first saved
 as temporary file and then renamed over the original file).
@@ -96,58 +96,58 @@ and this file is removed after the original file has been successfully replaced.
 NOTE! if running jpegoptim as root there is generally no need to use this option,
 as jpegoptim is able to preserve file permissions when run by root in default mode.
 .TP 0.6i
-.B -q, --quiet
+.B \-q, \-\-quiet
 Quiet mode.
 .TP 0.6i
-.B -r, --retry
+.B \-r, \-\-retry
 Recursively re-try compression until output file size does not get smaller anymore.
 This can result a few bytes smaller output file, but with the expense of lot more
 computing time used.
 
-NOTE! This option is only effective when used in combination with -m (--max) or -S (--size) option.
+NOTE! This option is only effective when used in combination with \-m (\-\-max) or \-S (\-\-size) option.
 .TP 0.6i
-.B -t, --totals
+.B \-t, \-\-totals
 Print totals after processing all files.
 .TP 0.6i
-.B -v, --verbose
+.B \-v, \-\-verbose
 Enables verbose mode (positively chatty).
 .TP 0.6i
-.B -V, --version
+.B \-V, \-\-version
 Print program version and exit.
 
 .TP 0.6i
-.B --auto-mode
+.B \-\-auto\-mode
 Select progressive vs non-progressive mode based on which one
 produces smaller output file. By default mode (progressive vs non-progressive)
 is preserved.
 .TP 0.6i
-.B --all-normal
+.B \-\-all\-normal
 Force all output files to be non-progressive. Can be used to convert
-all input files to non-progressive JPEGs when used with --force option.
+all input files to non-progressive JPEGs when used with \-\-force option.
 .TP 0.6i
-.B --all-progressive
+.B \-\-all\-progressive
 Force all output files to be progressive. Can be used to convert
-all normal (non-progressive) JPEGs input files to progressive when used with --force option.
+all normal (non-progressive) JPEGs input files to progressive when used with \-\-force option.
 
 .TP 0.6i
-.B --all-arith
+.B \-\-all\-arith
 Force all output files to use Arithmetic Coding.
 This option is experimental and only available if jpegoptim was compiled with
 Arithmetic Coding support enabled.
 .TP 0.6i
-.B --all-huffman
+.B \-\-all\-huffman
 Force all output files to use (traditional) Huffman coding.
 This option is experimental and only available if jpegoptim was compiled with
 Arithmetic Coding support enabled.
 
 .TP 0.6i
-.B --max-pixels=<megapixels>
+.B \-\-max\-pixels=<megapixels>
 Set maximum allowed input image size (in megapixels). This can be used to prevent
 jpegoptim using potentially very large amounts of memory on the host system.
 Default for this is 0 (no limit).
 
 .TP 0.6i
-.B --nofix
+.B \-\-nofix
 Skip processing of any input files that have any errors/warnings during decompression.
 By default jpegoptim will attempt to optimize any file that it is able to decompress,
 even if decompression generates warnings. This will 'fix' some (corrupt) JPEG images
@@ -156,7 +156,7 @@ If this behaviour is not desired, this option can be used to make jpegoptim to s
 any input files that contain any errors.
 
 .TP 0.6i
-.B --save-extra
+.B \-\-save\-extra
 Save extraneous data after end of the JPEG image in the input file (default is to discard any
 extraneous data after the end of image that may be present).
 This may be useful if JPEG image contains non-standard extensions that are not part of the
@@ -165,27 +165,27 @@ NOTE! This option does not work if input JPEG image is read from standard input 
 
 
 .TP 0.6i
-.B --stdout
+.B \-\-stdout
 Send output image to standard output. Note, if optimization didn't create smaller file
 than the input file, then no output original image is passed through unmodified
 (except any extra data after JPEG image will be discarded).
 
 .TP 0.6i
-.B --stdin
-Read input image from standard input and send output to standard output (--stdout is
+.B \-\-stdin
+Read input image from standard input and send output to standard output (\-\-stdout is
 assumed when this option is used).
 When this option is used then only one image is read from standard input.
 Any (other) input files specified on command-line are ignored.
-Note, if input file '-' is seen on command line then standard input is also assumed.
+Note, if input file '\-' is seen on command line then standard input is also assumed.
 
 .TP 0.6i
-.B --files-stdin
+.B \-\-files\-stdin
 Read names of files to process from standard input. One filename per line.
 
 .TP 0.6i
-.B --files-from=<filename>
+.B \-\-files\-from=<filename>
 Read names of files to process from a file. One filename per line.
-If <filename> is '-' then names are read from standard input (same as --files-stdin).
+If <filename> is '\-' then names are read from standard input (same as \-\-files\-stdin).
 
 
 .SH METADATA OPTIONS
@@ -202,119 +202,119 @@ Following markers are kept by default:
 JFIF marker will be regenerated (by libjpeg) during the process (this cannot be changed).
 However, Adobe marker is also generated (or omitted) by libjpeg based on the image colorspace, etc.
 This behavior depends on libjpeg library version being used. To make sure Adobe marker is preserved
-option --keep-adobe can be used.
+option \-\-keep\-adobe can be used.
 
-To remove additional markers one or more the --strip-* options can be used.
+To remove additional markers one or more the \-\-strip\-* options can be used.
 .PP
 For example:
-	--strip-icc --strip-xmp --strip-com
+	\-\-strip\-icc \-\-strip\-xmp \-\-strip\-com
 
 
-Alternatively it is possible to specify --strip-all and then one or more of the --keep-* options
+Alternatively it is possible to specify \-\-strip\-all and then one or more of the \-\-keep\-* options
 to explicitly list which markers to keep
 .PP
 For example:
-	--strip-all --keep-exif --keep-iptc
+	\-\-strip\-all \-\-keep\-exif \-\-keep\-iptc
 
 .PP
 Options for controlling metadata (markers) in output files:
 
 .TP 0.6i
-.B -s, --strip-all
+.B \-s, \-\-strip\-all
 Strip all markers from output file. (NOTE! by default
 only Comment & Exif/IPTC/PhotoShop/ICC/XMP markers are kept, everything else is discarded).
 Output JPEG still likely will contains one or two markers (JFIF and Adobe APP14) depending
 on colorspace used in the image, as these markers are generated by the libjpeg encoder
 automatically.
 .TP 0.6i
-.B --strip-none, --keep-all
+.B \-\-strip\-none, \-\-keep\-all
 Preserve "all" markers in the image. This will leave all markers untouched in the image,
 except JFIF (APP0) and Adobe (APP14) markers as those get regenerated by the libjpeg library.
 
-NOTE! If this option is specified then any other --strip-* or --keep-* options are ignored.
+NOTE! If this option is specified then any other \-\-strip\-* or \-\-keep\-* options are ignored.
 
 .TP 0.6i
-.B --strip-adobe
+.B \-\-strip\-adobe
 Strip Adobe markers from output file.
 .TP 0.6i
-.B --strip-com
+.B \-\-strip\-com
 Strip Comment (COM) markers from output file.
 .TP 0.6i
-.B --strip-exif
+.B \-\-strip\-exif
 Strip EXIF markers from output file.
 .TP 0.6i
-.B --strip-icc
+.B \-\-strip\-icc
 Strip ICC profiles from output file.
 .TP 0.6i
-.B --strip-iso21496
+.B \-\-strip\-iso21496
 Strip ISO 21496-1 markers (Active HDR) from output file.
 .TP 0.6i
-.B --strip-iptc
+.B \-\-strip\-iptc
 Strip IPTC / Adobe Photoshop (APP13) markers from output file.
 .TP 0.6i
-.B --strip-jfif
+.B \-\-strip\-jfif
 Strip JFIF markers from output file.
 .TP 0.6i
-.B --strip-jfxx
+.B \-\-strip\-jfxx
 Strip JFXX (JFIF Extensions) markers from output file.
 .TP 0.6i
-.B --strip-mpf
+.B \-\-strip\-mpf
 Strip MPF (Multi-Picture Format) markers from output file.
 .TP 0.6i
-.B --strip-xmp
+.B \-\-strip\-xmp
 Strip XMP profiles from output file.
 .TP 0.6i
-.B --strip-ai
+.B \-\-strip\-ai
 Strip the metadata telling that the image was generated or edited with AI:
 C2PA manifests (Content Credentials), the AI IPTC digital source types and the
 references to C2PA manifests in XMP, and the generation parameters (prompt, seed, etc.)
 in the Exif UserComment. The rest of the XMP and Exif data is preserved.
 Files where any of this metadata was found are always written, regardless of
-the threshold (-T) option.
+the threshold (\-T) option.
 
 NOTE! Watermarks embedded in the image data itself cannot be removed.
 
 
 .TP 0.6i
-.B --keep-adobe
+.B \-\-keep\-adobe
 Do not strip Adobe markers from output file.
 .TP 0.6i
-.B --keep-com
+.B \-\-keep\-com
 Do not strip any Comment (COM) markers from output file.
 .TP 0.6i
-.B --keep-exif
+.B \-\-keep\-exif
 Do not strip any EXIF markers from output file.
 .TP 0.6i
-.B --keep-hdr
+.B \-\-keep\-hdr
 Do not strip any HDR (UltraHDR and Active HDR) markers from output file.
-This is same as specifying --keep-mpf, --keep-iso21496, --keep-xmp, and --save-extra options.
+This is same as specifying \-\-keep\-mpf, \-\-keep\-iso21496, \-\-keep\-xmp, and \-\-save\-extra options.
 .TP 0.6i
-.B --keep-iptc
+.B \-\-keep\-iptc
 Do not strip any IPTC / Adobe Photoshop (APP13) markers from output file.
 .TP 0.6i
-.B --keep-icc
+.B \-\-keep\-icc
 Do not strip any ICC profiles from output file.
 .TP 0.6i
-.B --keep-iso21496
+.B \-\-keep\-iso21496
 Do not strip any ISO 21496-1 (Active HDR) markers from output file.
 .TP 0.6i
-.B --keep-jfif
+.B \-\-keep\-jfif
 Do not strip any JFIF markers from output file.
 .TP 0.6i
-.B --keep-jfxx
+.B \-\-keep\-jfxx
 Do not strip any JFXX (JFIF Extensions) markers from output file.
 .TP 0.6i
-.B --keep-mpf
+.B \-\-keep\-mpf
 Do not strip any MPF (Multi-Picture Format) markers from output file.
-This option will automatically also enable --save-extra option.
+This option will automatically also enable \-\-save\-extra option.
 .TP 0.6i
-.B --keep-xmp
+.B \-\-keep\-xmp
 Do not strip any XMP profiles from output file.
 
 
 
 .SH BUGS
-When using --size option, resulting file is not always exactly the
+When using \-\-size option, resulting file is not always exactly the
 requested size. Workaround is to re-run jpegoptim on the same file again
 which often will result file closer to target size.
 

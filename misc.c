@@ -24,6 +24,10 @@
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
+#ifdef WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <stdio.h>
 #include <fcntl.h>
 #include <sys/types.h>
@@ -373,15 +377,38 @@ char *fgetstr(char *s, size_t size, FILE *stream)
 }
 
 
+static const char *last_separator(const char *pathname)
+{
+#ifdef WIN32
+	/* Windows accepts '/' as well, and a drive letter can be followed
+	   by a relative name ("C:file.jpg"). Skip double-byte characters,
+	   as their second byte can be the same as '\'... */
+	const char *s = NULL;
+
+	for (const char *p = pathname; *p; p++) {
+		if (IsDBCSLeadByte((BYTE)*p) && p[1])
+			p++;
+		else if (*p == DIR_SEPARATOR_C || *p == '/' ||
+			 (*p == ':' && p == pathname + 1))
+			s = p;
+	}
+
+	return s;
+#else
+	return strrchr(pathname, DIR_SEPARATOR_C);
+#endif
+}
+
+
 char *splitdir(const char *pathname, char *buf, size_t size)
 {
-	char *s;
+	const char *s;
 	int len = 0;
 
 	if (!pathname || !buf || size < 1)
 		return NULL;
 
-	if ((s = strrchr(pathname, DIR_SEPARATOR_C)))
+	if ((s = last_separator(pathname)))
 		len = (s - pathname) + 1;
 	if (len >= size)
 		return NULL;
@@ -401,7 +428,7 @@ char *splitname(const char *pathname, char *buf, size_t size)
 	if (!pathname || !buf || size < 1)
 		return NULL;
 
-	if ((s = strrchr(pathname, DIR_SEPARATOR_C)))
+	if ((s = last_separator(pathname)))
 		s++;
 	else
 		s=pathname;
