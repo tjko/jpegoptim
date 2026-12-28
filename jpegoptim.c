@@ -1663,8 +1663,8 @@ static void sandbox_allow_file(const char *filename)
 	char dir[MAXPATHLEN + 1];
 
 	/* anything else gets skipped later (access to a directory would include
-	   everything under it) */
-	if (!is_file(filename, NULL))
+	   everything under it), and so does a file that cannot be read */
+	if (!is_file(filename, NULL) || access(filename, R_OK) != 0)
 		return;
 	sandbox_allow_read(filename);
 	if (!noaction && !stdout_mode && !dest && splitdir(filename, dir, sizeof(dir)))
