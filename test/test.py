@@ -131,6 +131,16 @@ class JpegoptimTests(unittest.TestCase):
         output, _ = self.run_test(['-n', 'tmp/default/jpegoptim_test1.jpg'], check=False)
         self.assertRegex(output, r'\s\[OK\]\s.*\sskipped\.\s*$')
 
+    def test_auto_mode_progressive_input(self):
+        """test --auto-mode on a progressive image (lossless retry to normal)"""
+        output, _ = self.run_test(['--auto-mode', 'jpegoptim_test1.jpg'],
+                                  directory='tmp/auto_mode')
+        self.assertTrue(os.path.exists('tmp/auto_mode/jpegoptim_test1.jpg'))
+        self.assertRegex(output, r'\s\[OK\]\s.*\soptimized\.\s*$')
+        # check that output file is valid and "optimized"
+        output, _ = self.run_test(['-n', 'tmp/auto_mode/jpegoptim_test1.jpg'], check=False)
+        self.assertRegex(output, r'\s\[OK\]\s.*\sskipped\.\s*$')
+
     def test_lossy(self):
         """test lossy optimization"""
         output, _ = self.run_test(['-m', '10', 'jpegoptim_test1.jpg'],

@@ -1189,6 +1189,13 @@ binary_search_loop:
 			/* Explicitly disable progressive mode. */
 			cinfo.scan_info = NULL;
 			cinfo.num_scans = 0;
+#ifdef HAVE_MOZJPEG
+			/* jpeg_write_coefficients() does not clear optimize_scans when
+			 * scan_info/num_scans are disabled (unlike jpeg_start_compress()).
+			 * Leaving it enabled makes MozJPEG read freed scan buffers. */
+			if (jpeg_c_bool_param_supported(&cinfo, JBOOLEAN_OPTIMIZE_SCANS))
+				jpeg_c_set_bool_param(&cinfo, JBOOLEAN_OPTIMIZE_SCANS, FALSE);
+#endif
 		} else if (all_progressive || dinfo.progressive_mode) {
 			/* Enable progressive mode. */
 			jpeg_simple_progression(&cinfo);
