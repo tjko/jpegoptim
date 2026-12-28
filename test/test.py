@@ -21,6 +21,7 @@
 """jpegoptim unit tester"""
 
 import os
+import re
 import shutil
 import signal
 import struct
@@ -144,6 +145,39 @@ class JpegoptimTests(unittest.TestCase):
         # check that output file is valid and "optimized"
         output, _ = self.run_test(['-n', 'tmp/lossy/jpegoptim_test1.jpg'], check=False)
         self.assertRegex(output, r'\s\[OK\]\s.*\sskipped\.\s*$')
+
+    def test_size_search(self):
+        """test that the --size search keeps the last two images and reuses them"""
+        for target in ('30%', '50%'):
+            with self.subTest(target=target):
+                output, _ = self.run_test(['-v', '-v', '-v', '-S', target, 'jpegoptim_test1.jpg'],
+                                          directory='tmp/size')
+                # qualities in the order they were tried, and which ones were compressed
+                steps = [[100, False]]
+                sizes = {}
+                for match in re.finditer(r'\((?:try|revert to) (\d+)\)|\(output image size: (\d+)',
+                                         output):
+                    if match.group(1):
+                        steps.append([int(match.group(1)), False])
+                    else:
+                        steps[-1][1] = True
+                        sizes[steps[-1][0]] = int(match.group(2))
+
+                compressed = []
+                for number, (quality, done) in enumerate(steps):
+                    if quality not in compressed:
+                        self.assertTrue(done)
+                    elif done:
+                        # only the selected quality, when its image is gone
+                        self.assertEqual(len(steps) - 1, number)
+                        self.assertNotIn(quality, compressed[-2:])
+                    if done:
+                        compressed.append(quality)
+
+                # the output is the image of the selected quality
+                size = int(re.search(r'--> (\d+) bytes', output).group(1))
+                self.assertEqual(sizes[steps[-1][0]], size)
+                self.assertEqual(size, os.path.getsize('tmp/size/jpegoptim_test1.jpg'))
 
     def test_optimized(self):
         """test already optimized image"""
