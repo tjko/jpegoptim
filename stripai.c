@@ -42,6 +42,8 @@
 #define EXIF_IFD_POINTER 0x8769
 #define EXIF_USER_COMMENT 0x9286
 
+#define NOT_FOUND ((size_t)-1)
+
 
 /* Algorithmic IPTC digital source types: trainedAlgorithmicMedia,
    compositeWithTrainedAlgorithmicMedia, algorithmicMedia, ... */
@@ -110,9 +112,109 @@ static long find(const unsigned char *buf, size_t len, size_t pos,
 }
 
 
+/* the bytes of non-ASCII characters are part of a name too */
 static int is_name_char(int c)
 {
-	return (isalnum(c) || c == '_' || c == '-' || c == '.');
+	return (isalnum(c) || c == '_' || c == '-' || c == '.' || c >= 0x80);
+}
+
+
+/* Find the end of a tag, a '>' inside an attribute value is not it. '<' is
+   not allowed inside tags, so a tag that is never closed ends there. */
+static size_t find_tag_end(const unsigned char *buf, size_t len, size_t pos)
+{
+	int quote = 0;
+
+	for (; pos < len && buf[pos] != '<'; pos++) {
+		if (quote) {
+			if (buf[pos] == quote)
+				quote = 0;
+		} else if (buf[pos] == '"' || buf[pos] == '\'') {
+			quote = buf[pos];
+		} else if (buf[pos] == '>') {
+			return pos;
+		}
+	}
+
+	return NOT_FOUND;
+}
+
+
+/* Comments, CDATA sections and processing instructions are not markup.
+   Returns the position after the one that starts at pos, or 0 if there is
+   none. One that is never closed goes on to the end of the packet. */
+static size_t skip_special(const unsigned char *buf, size_t len, size_t pos)
+{
+	static const char * const types[][2] = {
+		{ "<!--", "-->" },
+		{ "<![CDATA[", "]]>" },
+		{ "<?", "?>" },
+	};
+
+	for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+		size_t start_len = strlen(types[i][0]);
+		size_t end_len = strlen(types[i][1]);
+		long end;
+
+		if (pos + start_len > len || memcmp(buf + pos, types[i][0], start_len))
+			continue;
+		end = find(buf, len, pos + start_len, types[i][1], end_len);
+
+		return (end < 0 ? len : (size_t)end + end_len);
+	}
+
+	return 0;
+}
+
+
+/* Find the closing tag of the element with the given qualified name. If
+   nested is 0, gives up at an element with the same local name. */
+static size_t find_closing_tag(const unsigned char *buf, size_t len, size_t pos,
+				const unsigned char *qname, size_t qname_len,
+				const char *name, size_t name_len, int nested)
+{
+	int depth = 0;
+
+	for (; pos < len; pos++) {
+		size_t p = pos + 1;
+		size_t skip;
+
+		if (buf[pos] != '<')
+			continue;
+		if ((skip = skip_special(buf, len, pos))) {
+			pos = skip - 1;
+			continue;
+		}
+
+		if (p < len && buf[p] == '/') {
+			if (p + 1 + qname_len < len
+			    && !memcmp(buf + p + 1, qname, qname_len)
+			    && !is_name_char(buf[p + 1 + qname_len])) {
+				if (!depth)
+					return pos;
+				depth--;
+			}
+			continue;
+		}
+		while (p < len && is_name_char(buf[p]))
+			p++;
+		if (p > pos + 1 && p + 1 + name_len < len && buf[p] == ':'
+		    && !memcmp(buf + p + 1, name, name_len)
+		    && !is_name_char(buf[p + 1 + name_len])) {
+			size_t gt;
+
+			if (!nested)
+				break;
+			/* an element with the same name inside has its own closing tag */
+			if (p - pos + name_len == qname_len
+			    && !memcmp(buf + pos + 1, qname, qname_len)
+			    && (gt = find_tag_end(buf, len, p + 1 + name_len)) != NOT_FOUND
+			    && buf[gt - 1] != '/')
+				depth++;
+		}
+	}
+
+	return NOT_FOUND;
 }
 
 
@@ -125,6 +227,8 @@ static int xmp_remove_property(unsigned char *buf, size_t *len,
 {
 	size_t name_len = strlen(name);
 	size_t pos = 0;
+	size_t checked = 0;
+	int nested = 1;
 	int count = 0;
 	long i;
 
@@ -132,6 +236,18 @@ static int xmp_remove_property(unsigned char *buf, size_t *len,
 		size_t qname, start, end, value;
 
 		pos = value = i + name_len;
+
+		/* there are no properties inside comments, CDATA sections and
+		   processing instructions */
+		while (checked < (size_t)i) {
+			size_t skip = (buf[checked] == '<' ? skip_special(buf, *len, checked) : 0);
+
+			checked = (skip ? skip : checked + 1);
+		}
+		if (checked > (size_t)i) {
+			pos = checked;
+			continue;
+		}
 
 		/* the name must be prefixed by a namespace: "prefix:name" */
 		if (i < 2 || buf[i - 1] != ':')
@@ -141,33 +257,35 @@ static int xmp_remove_property(unsigned char *buf, size_t *len,
 			qname--;
 		if (qname == 0 || qname == (size_t)i - 1)
 			continue;
+		if (pos < *len && is_name_char(buf[pos]))
+			continue;
 
 		if (buf[qname - 1] == '<') {
 			/* element: <prefix:name .../> or <prefix:name ...>...</prefix:name> */
-			long gt = find(buf, *len, pos, ">", 1);
+			size_t gt = find_tag_end(buf, *len, pos);
 
-			if (gt < 0)
+			if (gt == NOT_FOUND)
 				continue;
 			start = qname - 1;
 			end = gt + 1;
 			if (buf[gt - 1] != '/') {
-				size_t qname_len = value - qname;
-				long close = gt;
+				size_t close = find_closing_tag(buf, *len, gt + 1, buf + qname,
+								value - qname, name, name_len, nested);
 
-				while ((close = find(buf, *len, close + 1, "</", 2)) >= 0) {
-					if (close + 2 + qname_len < *len
-					    && !memcmp(buf + close + 2, buf + qname, qname_len)
-					    && !is_name_char(buf[close + 2 + qname_len]))
-						break;
-				}
-				if (close < 0 || (gt = find(buf, *len, close, ">", 1)) < 0)
+				/* a search that fails can go on to the end of the packet,
+				   the next ones stop at the first element with the same
+				   local name */
+				if (close == NOT_FOUND
+				    || (gt = find_tag_end(buf, *len, close + 1)) == NOT_FOUND) {
+					nested = 0;
 					continue;
+				}
 				end = gt + 1;
 			}
 		} else if (isspace(buf[qname - 1])) {
 			/* attribute: prefix:name="value", removed with its leading space */
 			size_t p = pos;
-			long quote;
+			size_t quote;
 
 			while (p < *len && isspace(buf[p]))
 				p++;
@@ -177,7 +295,11 @@ static int xmp_remove_property(unsigned char *buf, size_t *len,
 				p++;
 			if (p >= *len || (buf[p] != '"' && buf[p] != '\''))
 				continue;
-			if ((quote = find(buf, *len, p + 1, (char *)buf + p, 1)) < 0)
+			/* '<' is not allowed inside attribute values */
+			quote = p + 1;
+			while (quote < *len && buf[quote] != buf[p] && buf[quote] != '<')
+				quote++;
+			if (quote >= *len || buf[quote] == '<')
 				continue;
 			start = qname - 1;
 			end = quote + 1;
@@ -185,12 +307,16 @@ static int xmp_remove_property(unsigned char *buf, size_t *len,
 			continue;
 		}
 
-		if (!has_any(buf + value, end - value, values))
+		/* nothing inside it can match either */
+		if (!has_any(buf + value, end - value, values)) {
+			pos = end;
 			continue;
+		}
 
 		memmove(buf + start, buf + end, *len - end);
 		*len -= end - start;
 		pos = start;
+		checked = start;
 		count++;
 	}
 
