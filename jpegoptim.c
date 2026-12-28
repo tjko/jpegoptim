@@ -78,6 +78,7 @@
 #define MAX_WORKERS 256
 #include <poll.h>
 #include <errno.h>
+#include <strings.h>
 #endif
 
 #define IN_BUF_SIZE (256 * 1024)
@@ -104,6 +105,9 @@ struct worker {
 	pid_t pid;
 	int   read_pipe;
 	char  *filename;
+	char  *target;
+	dev_t dev;
+	ino_t ino;
 };
 struct worker *workers;
 int worker_count = 0;
@@ -1659,11 +1663,38 @@ int wait_for_worker(FILE *log_fh)
 
 	free(w->filename);
 	w->filename = NULL;
+	if (w->target)
+		free(w->target);
+	w->target = NULL;
 	w->pid = -1;
 	w->read_pipe = -1;
 	worker_count --;
 
 	return pid;
+}
+
+
+/* Check if a running worker is already processing the same target file. Two
+   workers could otherwise both find that the target does not exist, or one
+   could read a file the other one is in the middle of overwriting (-P). */
+int target_in_use(const char *target, const struct stat *file_stat)
+{
+	if (!target)
+		return 0;
+
+	for (int i = 0; i < MAX_WORKERS; i++) {
+		if (workers[i].pid < 0 || !workers[i].target)
+			continue;
+		/* ignore case, as a false match only causes an extra wait */
+		if (!strcasecmp(workers[i].target, target))
+			return 1;
+		/* -P writes to the original file, which can have other names (hard links) */
+		if (preserve_perms && !dest && workers[i].dev == file_stat->st_dev &&
+			workers[i].ino == file_stat->st_ino)
+			return 1;
+	}
+
+	return 0;
 }
 #endif
 
@@ -1803,10 +1834,24 @@ int main(int argc, char **argv)
 #ifdef PARALLEL_PROCESSING
 		if (max_workers > 1) {
 			/* Multi process mode, run up to max_workers processes simultaneously... */
+			char *target = NULL;
 
-			if (worker_count >= max_workers) {
+			if (!noaction) {
+				if (!dest)
+					target = realpath(filename, NULL);
+				if (!target && !(target = strdup(newname)))
+					fatal("not enough memory");
+			}
+			while (worker_count >= max_workers || target_in_use(target, &file_stat)) {
 				// wait for a worker to exit...
 				wait_for_worker(log_fh);
+			}
+			/* read the times again, a worker could have been writing to the file */
+			if (!is_file(filename, &file_stat)) {
+				warn("file not found: %s", filename);
+				if (target)
+					free(target);
+				continue;
 			}
 			if (pipe(pipe_fd) < 0)
 				fatal("failed to open pipe");
@@ -1851,6 +1896,9 @@ int main(int argc, char **argv)
 				w->read_pipe = pipe_fd[0];
 				if (!(w->filename = strdup(filename)))
 					fatal("not enough memory");
+				w->target = target;
+				w->dev = file_stat.st_dev;
+				w->ino = file_stat.st_ino;
 				worker_count++;
 				if (verbose_mode > 0)
 					fprintf(log_fh, "worker[%d] [slot=%d] started\n", pid, j);;

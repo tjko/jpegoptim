@@ -246,6 +246,58 @@ class JpegoptimTests(unittest.TestCase):
         self.assertRegex(output, r'\soptimized\.\s*$')
         self.assertNotIn(b'Negative prompt', data)
 
+    def run_workers(self, args, workers):
+        """run jpegoptim with given number of workers"""
+        command = [self.program, f'-w{workers}'] + args
+        if self.debug:
+            print(f'\nRun command: {" ".join(command)}')
+        # timeout, as a bug in the pipe handling would show up as a hang
+        res = subprocess.run(command, encoding="utf-8", errors="replace", check=False,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        if self.debug:
+            print(f'Result: {res.returncode}\n---\n{res.stderr}\n---\n')
+        return res
+
+    def make_files(self, directory, names, source='jpegoptim_test2.jpg'):
+        """create fresh directory with copies of a test image"""
+        shutil.rmtree(directory, ignore_errors=True)
+        os.makedirs(directory)
+        paths = [os.path.join(directory, name) for name in names]
+        for path in paths:
+            shutil.copyfile(source, path)
+        return paths
+
+    @unittest.skipUnless(hasattr(os, 'fork'), '--workers not supported on this platform')
+    def test_workers_same_target(self):
+        """test that workers do not overwrite each other's output"""
+        first = self.make_files('tmp/workers_a', ['x.jpg'], 'jpegoptim_test1.jpg')
+        second = self.make_files('tmp/workers_b', ['x.jpg'])
+        outputs = []
+        for workers in (1, 4):
+            shutil.rmtree('tmp/workers_dest', ignore_errors=True)
+            os.makedirs('tmp/workers_dest')
+            res = self.run_workers(['-f', '-d', 'tmp/workers_dest'] + first + second, workers)
+            self.assertEqual(1, res.returncode)
+            self.assertIn('target file already exists', res.stdout)
+            self.assertEqual(['x.jpg'], os.listdir('tmp/workers_dest'))
+            with open('tmp/workers_dest/x.jpg', 'rb') as f:
+                outputs.append(f.read())
+        self.assertEqual(outputs[0], outputs[1])
+
+        # same file given more than once, also through a hard link
+        for options in ([], ['-P']):
+            path = self.make_files('tmp/workers_a', ['x.jpg'])[0]
+            link = os.path.join('tmp/workers_a', 'y.jpg')
+            os.link(path, link)
+            os.utime(path, (1000000000, 1000000000))
+            res = self.run_workers(['-f', '-p'] + options + [path, link] * 10, 4)
+            self.assertEqual(0, res.returncode)
+            self.assertEqual('', res.stderr)
+            self.assertEqual(20, res.stdout.count(' [OK] '))
+            self.assertEqual(20, res.stdout.count(' optimized.'))
+            self.assertEqual(['x.jpg', 'y.jpg'], sorted(os.listdir('tmp/workers_a')))
+            self.assertEqual(1000000000, os.path.getmtime(path))
+
     @unittest.skipUnless(resource is not None and hasattr(signal, 'SIGXFSZ'),
                          'file size limits not supported on this platform')
     def test_preserve_perms_write_failure(self):
