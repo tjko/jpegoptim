@@ -369,7 +369,7 @@ class JpegoptimTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'linux', 'sandbox is only supported on Linux')
     def test_sandbox(self):
         """test that the sandbox is entered before reading the image"""
-        with open(self.program, 'rb') as f:
+        with open(shutil.which(self.program) or self.program, 'rb') as f:
             program = f.read()
         if b'sandbox: landlock' not in program:
             self.skipTest('sandbox is not included in this program')

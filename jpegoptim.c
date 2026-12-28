@@ -1715,7 +1715,7 @@ static void sandbox_allow_file(const char *filename)
 
 	/* anything else gets skipped later (access to a directory would include
 	   everything under it), and so does a file that cannot be read */
-	if (!is_file(filename, NULL) || access(filename, R_OK) != 0)
+	if (!is_file(filename, NULL) || faccessat(AT_FDCWD, filename, R_OK, AT_EACCESS) != 0)
 		return;
 	sandbox_allow_read(filename);
 	if (!noaction && !stdout_mode && !dest && splitdir(filename, dir, sizeof(dir)))
@@ -1747,7 +1747,7 @@ static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *de
 			fatal("cannot rewind list of files");
 	} else {
 		/* names are not known beforehand, when reading them from a pipe... */
-		sandbox_allow_read("/");
+		sandbox_allow_read_dir("/");
 		if (!noaction && !stdout_mode && !dest)
 			sandbox_allow_write("/");
 	}

@@ -26,7 +26,7 @@
 /* On Linux, a process can give up access to everything it does not need, so that
  * a bug in parsing or decoding an image cannot be used to get at the rest of
  * the system. Access to files is limited with Landlock (Linux 5.13 or later), and
- * sockets are blocked with a seccomp filter.
+ * sockets and running other programs are blocked with a seccomp filter.
  *
  * This is an additional layer of protection, so anything that the kernel does
  * not support (or allow, for example in some containers) is silently skipped.
@@ -50,6 +50,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -164,9 +165,10 @@ static void discard_ruleset(void)
 
 
 /* A file that cannot be opened is ignored here, as that gets reported when the
- * file is actually used.
+ * file is actually used. Access to a directory includes everything under it, so
+ * type is checked here to not allow a directory when a file is expected.
  */
-static void allow_path(const char *path, uint64_t access)
+static void allow_path(const char *path, mode_t type, uint64_t access)
 {
 	struct ll_path_beneath_attr rule;
 	struct stat st;
@@ -179,12 +181,13 @@ static void allow_path(const char *path, uint64_t access)
 			discard_ruleset();
 		return;
 	}
-	/* Only some of the access rights are valid for a file. */
-	if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode))
-		access &= LL_FS_READ_FILE | LL_FS_WRITE_FILE | LL_FS_TRUNCATE;
+	if (fstat(fd, &st) != 0 || (st.st_mode & S_IFMT) != type) {
+		close(fd);
+		return;
+	}
 	rule.allowed_access = access & handled_access_fs;
 	rule.parent_fd = fd;
-	/* EBADFD is returned for pipes etc., which are not restricted anyway. */
+	/* EBADFD is returned for anonymous files (memfd), which are not restricted anyway. */
 	if (syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &rule, 0) != 0
 		&& errno != EBADFD)
 		discard_ruleset();
@@ -192,17 +195,24 @@ static void allow_path(const char *path, uint64_t access)
 }
 
 
-/* Allow reading a file (or everything under a directory). */
+/* Allow reading a file. */
 void sandbox_allow_read(const char *path)
 {
-	allow_path(path, LL_FS_READ_FILE);
+	allow_path(path, S_IFREG, LL_FS_READ_FILE);
+}
+
+
+/* Allow reading everything under a directory. */
+void sandbox_allow_read_dir(const char *dir)
+{
+	allow_path(dir, S_IFDIR, LL_FS_READ_FILE);
 }
 
 
 /* Allow creating, replacing, and removing files in a directory (and under it). */
 void sandbox_allow_write(const char *dir)
 {
-	allow_path((*dir ? dir : "."), LL_FS_READ_FILE | LL_FS_WRITE_FILE | LL_FS_TRUNCATE
+	allow_path((*dir ? dir : "."), S_IFDIR, LL_FS_READ_FILE | LL_FS_WRITE_FILE | LL_FS_TRUNCATE
 		| LL_FS_MAKE_REG | LL_FS_REMOVE_FILE);
 }
 
@@ -210,20 +220,31 @@ void sandbox_allow_write(const char *dir)
 /* Landlock can deny only some types of sockets (depending on the version), and local
  * sockets could be used to ask some other process to do things. No sockets are
  * needed, so deny creating any. Also io_uring is denied as it can create them too.
+ *
+ * Other things that Landlock does not cover are running a program from an anonymous
+ * file (memfd), truncate() before version 3, and typing a command into the terminal
+ * with an ioctl. This is only for the most common architectures.
  */
-static void block_sockets(void)
+static void block_syscalls(void)
 {
 #ifdef SANDBOX_ARCH
 	struct sock_filter filter[] = {
 		/* 0 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-		/* 1 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SANDBOX_ARCH, 0, 6),
+		/* 1 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SANDBOX_ARCH, 0, 13),
 		/* 2 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-		/* 3 */ BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 4, 0),	/* x32 */
-		/* 4 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 3, 0),
-		/* 5 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 2, 0),
-		/* 6 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_io_uring_setup, 1, 0),
-		/* 7 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-		/* 8 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+		/* 3 */ BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 11, 0),	/* x32 */
+		/* 4 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 10, 0),
+		/* 5 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 9, 0),
+		/* 6 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_io_uring_setup, 8, 0),
+		/* 7 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_execve, 7, 0),
+		/* 8 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_execveat, 6, 0),
+		/* 9 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_truncate, 5, 0),
+		/* 10 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_ioctl, 0, 3),
+		/* 11 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
+		/* 12 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, TIOCSTI, 2, 0),
+		/* 13 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, TIOCLINUX, 1, 0),
+		/* 14 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		/* 15 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
 	};
 	struct sock_fprog prog = {
 		.len = sizeof(filter) / sizeof(filter[0]),
@@ -241,7 +262,7 @@ void sandbox_enter(void)
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0) {
 		if (create_ruleset() >= 0)
 			syscall(SYS_landlock_restrict_self, ruleset_fd, 0);
-		block_sockets();
+		block_syscalls();
 	}
 	if (ruleset_fd >= 0)
 		close(ruleset_fd);
