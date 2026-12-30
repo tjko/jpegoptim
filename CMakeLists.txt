@@ -514,6 +514,17 @@ if (Python3_FOUND)
 	 )
 
   set_property(TEST unittests PROPERTY ENVIRONMENT "JPEGOPTIM=$<TARGET_FILE:jpegoptim>" "DEBUG=1")
+
+  # Program used by the tests to check what is blocked by the sandbox
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_FUZZERS)
+    add_executable(sandbox_test test/sandbox_test.c sandbox.c)
+    target_include_directories(sandbox_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        $<TARGET_PROPERTY:${PROJECT_NAME},INCLUDE_DIRECTORIES>)
+    target_compile_definitions(sandbox_test PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},COMPILE_DEFINITIONS>)
+    add_dependencies(sandbox_test ${PROJECT_NAME})
+    set_property(TEST unittests APPEND PROPERTY ENVIRONMENT "SANDBOX_TEST=$<TARGET_FILE:sandbox_test>")
+  endif()
 endif()
 
 

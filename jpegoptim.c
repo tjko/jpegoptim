@@ -1521,9 +1521,13 @@ check_target_size:
 					if (rename_file(tmpfilename, newname))
 						fatal("write failed to file: %s (failed to restore backup: %s)",
 							newname, tmpfilename);
-					if (set_file_mode(-1, newname, (file_stat->st_mode & 0777)) != 0)
+					/* sandbox does not allow changing these by name... */
+					FILE *restored = fopen(newname, "rb");
+					int fd = (restored ? fileno(restored) : -1);
+
+					if (set_file_mode(fd, newname, (file_stat->st_mode & 0777)) != 0)
 						warn("failed to restore file mode: %s", newname);
-					if (set_file_owner(-1, newname,
+					if (set_file_owner(fd, newname,
 							   (geteuid()==0 ? file_stat->st_uid : -1),
 							   file_stat->st_gid) != 0)
 						warn("failed to restore file group/owner: %s", newname);

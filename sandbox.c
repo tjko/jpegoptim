@@ -217,34 +217,104 @@ void sandbox_allow_write(const char *dir)
 }
 
 
+#ifdef SANDBOX_ARCH
+/* These may be missing from old kernel headers, numbers are the same on all architectures. */
+#define NR_OPENAT2			437
+#define NR_FCHMODAT2			452
+#define NR_SETXATTRAT			463
+#define NR_REMOVEXATTRAT		466
+#define NR_FILE_SETATTR			469
+
+#define SYSCALL_ARG(n)			offsetof(struct seccomp_data, args[n])
+#define LOAD(offset)			BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offset)
+#define JUMP_IF_EQUAL(value, yes, no)	BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, value, yes, no)
+#define ALLOW				BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+#define DENY				BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES)
+#define DENY_SYSCALL(nr)		JUMP_IF_EQUAL(nr, 0, 1), DENY
+
+/* Deny truncating a file that is not opened for writing. Also deny access mode 3, that
+ * needs no access from Landlock, but gives a descriptor for changing attributes.
+ */
+#define DENY_OPEN(nr, flags_arg) \
+	JUMP_IF_EQUAL(nr, 0, 7), \
+	LOAD(SYSCALL_ARG(flags_arg)), \
+	BPF_STMT(BPF_ALU | BPF_AND | BPF_K, O_TRUNC | 3), \
+	JUMP_IF_EQUAL(O_TRUNC | O_RDONLY, 2, 0), \
+	JUMP_IF_EQUAL(O_TRUNC | 3, 1, 0), \
+	JUMP_IF_EQUAL(3, 0, 1), \
+	DENY, \
+	ALLOW
+#endif
+
+
 /* Landlock can deny only some types of sockets (depending on the version), and local
  * sockets could be used to ask some other process to do things. No sockets are
  * needed, so deny creating any. Also io_uring is denied as it can create them too.
  *
  * Other things that Landlock does not cover are running a program from an anonymous
- * file (memfd), truncate() before version 3, and typing a command into the terminal
- * with an ioctl. This is only for the most common architectures.
+ * file (memfd), truncating a file before version 3, changing permissions and other
+ * attributes of any file by its name, and typing a command into the terminal with an
+ * ioctl. This is only for the most common architectures.
  */
 static void block_syscalls(void)
 {
 #ifdef SANDBOX_ARCH
 	struct sock_filter filter[] = {
-		/* 0 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-		/* 1 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SANDBOX_ARCH, 0, 13),
-		/* 2 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-		/* 3 */ BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 11, 0),	/* x32 */
-		/* 4 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 10, 0),
-		/* 5 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 9, 0),
-		/* 6 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_io_uring_setup, 8, 0),
-		/* 7 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_execve, 7, 0),
-		/* 8 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_execveat, 6, 0),
-		/* 9 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_truncate, 5, 0),
-		/* 10 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_ioctl, 0, 3),
-		/* 11 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
-		/* 12 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, TIOCSTI, 2, 0),
-		/* 13 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, TIOCLINUX, 1, 0),
-		/* 14 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-		/* 15 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+		LOAD(offsetof(struct seccomp_data, arch)),
+		JUMP_IF_EQUAL(SANDBOX_ARCH, 1, 0),
+		DENY,
+		LOAD(offsetof(struct seccomp_data, nr)),
+		BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1),	/* x32 */
+		DENY,
+
+		DENY_SYSCALL(SYS_socket),
+		DENY_SYSCALL(SYS_socketpair),
+		DENY_SYSCALL(SYS_io_uring_setup),
+		DENY_SYSCALL(SYS_execve),
+		DENY_SYSCALL(SYS_execveat),
+
+		DENY_SYSCALL(SYS_truncate),
+		DENY_SYSCALL(SYS_open_by_handle_at),
+		DENY_SYSCALL(NR_OPENAT2),	/* flags cannot be checked, as they are in memory */
+#ifdef SYS_open
+		DENY_OPEN(SYS_open, 1),
+#endif
+		DENY_OPEN(SYS_openat, 2),
+
+		/* changing attributes of an open file (fchmod() for example) is still allowed */
+#ifdef SYS_chmod
+		DENY_SYSCALL(SYS_chmod),
+		DENY_SYSCALL(SYS_chown),
+		DENY_SYSCALL(SYS_lchown),
+		DENY_SYSCALL(SYS_utime),
+		DENY_SYSCALL(SYS_utimes),
+		DENY_SYSCALL(SYS_futimesat),
+#endif
+		DENY_SYSCALL(SYS_fchmodat),
+		DENY_SYSCALL(NR_FCHMODAT2),
+		DENY_SYSCALL(SYS_fchownat),
+		DENY_SYSCALL(SYS_setxattr),
+		DENY_SYSCALL(SYS_lsetxattr),
+		DENY_SYSCALL(NR_SETXATTRAT),
+		DENY_SYSCALL(SYS_removexattr),
+		DENY_SYSCALL(SYS_lremovexattr),
+		DENY_SYSCALL(NR_REMOVEXATTRAT),
+		DENY_SYSCALL(NR_FILE_SETATTR),
+		/* futimens() uses this without a name */
+		JUMP_IF_EQUAL(SYS_utimensat, 0, 6),
+		LOAD(SYSCALL_ARG(1)),
+		JUMP_IF_EQUAL(0, 0, 2),
+		LOAD(SYSCALL_ARG(1) + 4),
+		JUMP_IF_EQUAL(0, 1, 0),
+		DENY,
+		ALLOW,
+
+		JUMP_IF_EQUAL(SYS_ioctl, 0, 4),
+		LOAD(SYSCALL_ARG(1)),
+		JUMP_IF_EQUAL(TIOCSTI, 1, 0),
+		JUMP_IF_EQUAL(TIOCLINUX, 0, 1),
+		DENY,
+		ALLOW,
 	};
 	struct sock_fprog prog = {
 		.len = sizeof(filter) / sizeof(filter[0]),

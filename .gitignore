@@ -9,3 +9,4 @@ jpegoptim.txt
 *.o
 build/
 autom4te.cache/
+test/sandbox_test

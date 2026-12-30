@@ -38,6 +38,9 @@ try:
 except ImportError:  # not available on Windows
     resource = None
 
+# program that checks what is blocked by the sandbox (see Makefile)
+SANDBOX_TEST = os.environ.get('SANDBOX_TEST', './sandbox_test')
+
 
 def jpeg_segment(marker, data):
     """build a JPEG marker segment"""
@@ -360,6 +363,36 @@ class JpegoptimTests(unittest.TestCase):
         # no leftover backup (or temporary) files
         self.assertEqual(['photo.jpg'], os.listdir('tmp/diskfull'))
 
+    @unittest.skipUnless(resource is not None and hasattr(signal, 'SIGXFSZ'),
+                         'file size limits not supported on this platform')
+    def test_preserve_perms_restore(self):
+        """test that file restored from the backup has its original permissions"""
+        os.makedirs('tmp/restore', exist_ok=True)
+        path = 'tmp/restore/photo.jpg'
+        images = []
+        for mode in ('--all-normal', '--all-progressive'):
+            res = subprocess.run([self.program, '-q', '-f', mode, '--stdout', 'jpegoptim_test2.jpg'],
+                                 check=True, stdout=subprocess.PIPE)
+            images.append((len(res.stdout), mode, res.stdout))
+        original, mode = min(images)[2], max(images)[1]
+        with open(path, 'wb') as f:
+            f.write(original)
+        os.chmod(path, 0o640)
+
+        # There is room for the backup, but not for the image as it gets larger in the other mode...
+        def limit_file_size():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(original), len(original)))
+
+        res = subprocess.run([self.program, '-P', '-f', mode, path],
+                             encoding='utf-8', check=False, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, preexec_fn=limit_file_size)
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('original restored', res.stdout)
+        with open(path, 'rb') as f:
+            self.assertEqual(original, f.read())
+        self.assertEqual(0o640, os.stat(path).st_mode & 0o777)
+
     def process_status(self, pid):
         """read status of a process"""
         with open(f'/proc/{pid}/status', encoding='utf-8') as f:
@@ -392,22 +425,36 @@ class JpegoptimTests(unittest.TestCase):
         with open('jpegoptim_test1.jpg', 'rb') as f:
             image = f.read()
 
-        # Program waits for rest of the image, after the first part has been sent...
+        # Program waits for the image, nothing is sent before the sandbox is seen...
         with subprocess.Popen([self.program, '--stdin', '--stdout'], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-            proc.stdin.write(image[:1000])
-            proc.stdin.flush()
             for _ in range(100):
                 status = self.process_status(proc.pid)
                 status = {key: status.get(key) for key in expected}
                 if status == expected:
                     break
                 time.sleep(0.05)
-            output, _ = proc.communicate(image[1000:])
+            output, _ = proc.communicate(image)
 
         self.assertEqual(expected, status)
         self.assertEqual(0, proc.returncode)
         self.assertEqual(b'\xff\xd8', output[:2])
+
+    @unittest.skipUnless(os.path.exists(SANDBOX_TEST), 'sandbox_test has not been built')
+    def test_sandbox_access(self):
+        """test that the sandbox blocks access to what is not needed"""
+        os.makedirs('tmp/sandbox/out', exist_ok=True)
+        files = ['tmp/sandbox/input.jpg', 'tmp/sandbox/other.jpg']
+        for file in files:
+            shutil.copyfile('jpegoptim_test1.jpg', file)
+        res = subprocess.run([SANDBOX_TEST, files[0], 'tmp/sandbox/out', files[1]],
+                             encoding='utf-8', check=False, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if self.debug:
+            print(f'\n{res.stdout}')
+        self.assertEqual(0, res.returncode, res.stdout)
+        for file in files:
+            self.assertEqual(os.path.getsize('jpegoptim_test1.jpg'), os.path.getsize(file))
 
 
 if __name__ == '__main__':
