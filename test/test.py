@@ -374,6 +374,14 @@ class JpegoptimTests(unittest.TestCase):
             self.assertEqual(['x.jpg', 'y.jpg'], sorted(os.listdir('tmp/workers_a')))
             self.assertEqual(1000000000, os.path.getmtime(path))
 
+    def test_auto_mode_progressive(self):
+        """test lossless auto-mode with a progressive input file"""
+        directory = 'tmp/progressive'
+        self.run_test(['-f', '--all-progressive', 'jpegoptim_test1.jpg'], directory=directory)
+        output, _ = self.run_test(['-v', '--auto-mode', f'{directory}/jpegoptim_test1.jpg'],
+                                  directory='tmp/auto')
+        self.assertRegex(output, r'\(retry w/normal\).*-->')
+
     @unittest.skipUnless(resource is not None and hasattr(signal, 'SIGXFSZ'),
                          'file size limits not supported on this platform')
     def test_preserve_perms_write_failure(self):
