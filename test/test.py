@@ -186,6 +186,18 @@ class JpegoptimTests(unittest.TestCase):
                                   directory='tmp/optimized')
         self.assertRegex(output, r'\s\[OK\]\s.*\sskipped\.\s*$')
 
+    def test_lossy_trailing_data(self):
+        """test that size of the image is correct if there is data after it"""
+        # with these the last bits of the image are read without reaching the EOI marker
+        path = 'tmp/trailing/jpegoptim_test2.jpg'
+        for first, second in ((75, 70), (75, 74), (65, 60)):
+            self.run_test([f'-m{first}', '-f', 'jpegoptim_test2.jpg'], directory='tmp/trailing')
+            self.run_test([f'-m{second}', '-f', path])
+            with open(path, 'ab') as f:
+                f.write(b'x' * 20000)
+            output, _ = self.run_test(['-n', '-m40', path])
+            self.assertIn('(20000 bytes extraneous data', output)
+
     def test_broken(self):
         """test broken image"""
         output, _ = self.run_test(['jpegoptim_test2-broken.jpg'],
