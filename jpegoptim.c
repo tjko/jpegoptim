@@ -1771,6 +1771,9 @@ int main(int argc, char **argv)
 	}
 #endif
 
+#ifdef WIN32
+	init_console_output();
+#endif
 	umask(077);
 	signal(SIGINT,own_signal_handler);
 	signal(SIGTERM,own_signal_handler);

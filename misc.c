@@ -39,6 +39,7 @@
 #include <sys/time.h>
 #endif
 #include <string.h>
+#include <locale.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -567,6 +568,17 @@ void* memmem(const void *haystack, size_t haystacklen,
         return NULL;
 }
 #endif
+
+#ifdef WIN32
+void init_console_output(void)
+{
+	/* File names are in UTF-8 (see jpegoptim.manifest). The CRT converts
+	   them to the code page of the console only if a locale is set... */
+	if (GetACP() == CP_UTF8)
+		setlocale(LC_CTYPE, ".UTF8");
+}
+#endif
+
 
 void fatal(const char *format, ...)
 {

@@ -88,6 +88,9 @@ int str_to_double(const char *str, double *val);
 #ifndef HAVE_MEMMEM
 void* memmem(const void *haystack, size_t haystacklen, const void *needle, size_t needlelen);
 #endif
+#ifdef WIN32
+void init_console_output(void);
+#endif
 void fatal(const char *format, ...);
 /* renamed to avoid clashing with warn() from libc (e.g. Android bionic) */
 void jpegoptim_warn(const char *format, ...);
