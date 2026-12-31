@@ -1756,7 +1756,7 @@ static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *de
 			sandbox_allow_write("/");
 	}
 	sandbox_allow_dest(dest_path);
-	sandbox_enter();
+	sandbox_enter(files_from ? fileno(files_from) : -1);
 }
 #endif
 
@@ -1824,7 +1824,7 @@ int main(int argc, char **argv)
 	if (stdin_mode) {
 		/* Process just one file, if source is stdin... */
 #ifdef HAVE_SANDBOX
-		sandbox_enter();
+		sandbox_enter(-1);
 #endif
 		res = optimize(stderr, NULL, NULL, NULL, &file_stat, NULL, NULL,
 			auto_mode, all_normal, all_progressive);
@@ -1931,7 +1931,7 @@ int main(int argc, char **argv)
 #ifdef HAVE_SANDBOX
 				sandbox_allow_file(filename);
 				sandbox_allow_dest(dest_path);
-				sandbox_enter();
+				sandbox_enter(pipe_fd[1]);
 #endif
 
 				res = optimize(p, filename, newname, tmpdir, &file_stat, &rate, &saved,

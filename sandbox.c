@@ -111,6 +111,7 @@ struct ll_path_beneath_attr {
 
 static uint64_t handled_access_fs = 0;
 static int ruleset_fd = -1;
+static int keep_all_fds = 0;
 
 
 /* Create (empty) ruleset that denies everything Landlock can deny. */
@@ -174,6 +175,11 @@ static void allow_path(const char *path, mode_t type, uint64_t access)
 	struct stat st;
 	int fd;
 
+	/* A name can refer to an open directory (/dev/fd/3/file.jpg for example), and when
+	 * everything is allowed, any of the names read later can.
+	 */
+	if (!strcmp(path, "/") || !strncmp(path, "/dev/fd/", 8) || !strncmp(path, "/proc/", 6))
+		keep_all_fds = 1;
 	if (create_ruleset() < 0)
 		return;
 	if ((fd = open(path, O_PATH | O_CLOEXEC)) < 0) {
@@ -326,8 +332,29 @@ static void block_syscalls(void)
 }
 
 
-/* Give up everything that has not been allowed. This cannot be undone. */
-void sandbox_enter(void)
+/* The sandbox does not limit using files that are already open, so close any that were
+ * left open by the program that started this one.
+ */
+static void close_descriptors(int keep_fd)
+{
+	unsigned int first = STDERR_FILENO + 1;
+
+	if (keep_all_fds)
+		return;
+	if (keep_fd >= (int)first) {
+		if (keep_fd > (int)first)
+			syscall(SYS_close_range, first, keep_fd - 1, 0);
+		first = keep_fd + 1;
+	}
+	syscall(SYS_close_range, first, ~0U, 0);
+}
+
+
+/* Give up everything that has not been allowed. This cannot be undone. Only
+ * keep_fd (-1 for none) and the standard streams are left open, unless some file
+ * was given by the name of an open one.
+ */
+void sandbox_enter(int keep_fd)
 {
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0) {
 		if (create_ruleset() >= 0)
@@ -337,6 +364,7 @@ void sandbox_enter(void)
 	if (ruleset_fd >= 0)
 		close(ruleset_fd);
 	ruleset_fd = -1;
+	close_descriptors(keep_fd);
 }
 
 #endif /* HAVE_SANDBOX */

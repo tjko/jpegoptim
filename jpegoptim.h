@@ -115,7 +115,7 @@ int strip_ai_markers(struct jpeg_decompress_struct *dinfo);
 void sandbox_allow_read(const char *path);
 void sandbox_allow_read_dir(const char *dir);
 void sandbox_allow_write(const char *dir);
-void sandbox_enter(void);
+void sandbox_enter(int keep_fd);
 #endif
 
 /* jpegdest.c */

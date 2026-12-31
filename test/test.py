@@ -422,14 +422,21 @@ class JpegoptimTests(unittest.TestCase):
             expected['Seccomp_filters:'] = inherited['Seccomp_filters:'] + 1
         elif seccomp:
             expected['Seccomp:'] = 2
+        # Other files left open should be closed, if the kernel supports close_range()...
+        if ctypes.CDLL(None).syscall(436, 0xffffffff, 0xffffffff, 0) == 0:
+            expected['files'] = ['0', '1', '2']
         with open('jpegoptim_test1.jpg', 'rb') as f:
             image = f.read()
 
         # Program waits for the image, nothing is sent before the sandbox is seen...
-        with subprocess.Popen([self.program, '--stdin', '--stdout'], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        os.makedirs('tmp', exist_ok=True)
+        with open('tmp/not-used', 'wb') as other, \
+             subprocess.Popen([self.program, '--stdin', '--stdout'], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              pass_fds=[other.fileno()]) as proc:
             for _ in range(100):
                 status = self.process_status(proc.pid)
+                status['files'] = sorted(os.listdir(f'/proc/{proc.pid}/fd'))
                 status = {key: status.get(key) for key in expected}
                 if status == expected:
                     break

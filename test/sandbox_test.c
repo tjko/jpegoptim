@@ -53,9 +53,9 @@ static void denied(const char *what, int res)
 /* Arguments are an input file, a directory for output, and a file that is not used. */
 int main(int argc, char **argv)
 {
-	int landlock, seccomp, fd, pair[2];
-	char program[] = "/bin/true";
-	char *args[] = { program, NULL };
+	int landlock, seccomp, close_range, fd, other_fd, kept_fd, dup_fd, pair[2];
+	/* replaces this program, if running it is not denied */
+	char *args[] = { "/bin/sh", "-c", "echo 'FAILED: can run a program'; exit 1", NULL };
 	char name[4096], name2[4096];
 
 	if (argc != 4)
@@ -71,14 +71,27 @@ int main(int argc, char **argv)
 	seccomp = 0;	/* filter was not included in the program either */
 #endif
 #endif
-	printf("landlock: %d, seccomp: %d\n", landlock, seccomp);
+	/* closes nothing, as there are no descriptors in this range */
+	close_range = (syscall(SYS_close_range, ~0U, ~0U, 0) == 0);
+	printf("landlock: %d, seccomp: %d, close_range: %d\n", landlock, seccomp, close_range);
 
 	snprintf(name, sizeof(name), "%s/new", argv[2]);
 	snprintf(name2, sizeof(name2), "%s/renamed", argv[2]);
 	sandbox_allow_read(argv[1]);
 	sandbox_allow_write(argv[2]);
-	sandbox_enter();
+	other_fd = open(argv[3], O_WRONLY | O_APPEND);
+	kept_fd = open(argv[1], O_RDONLY);
+	dup_fd = dup(other_fd);
+	if (other_fd < 0 || kept_fd < 0 || dup_fd < 0)
+		return 2;
+	sandbox_enter(kept_fd);
 
+	if (close_range && (fcntl(other_fd, F_GETFD) != -1 || fcntl(dup_fd, F_GETFD) != -1)) {
+		printf("FAILED: other file is still open\n");
+		failures++;
+	}
+
+	allowed("use descriptor that is kept", lseek(kept_fd, 0, SEEK_CUR));
 	allowed("read input", open(argv[1], O_RDONLY));
 	allowed("create output", fd = open(name, O_RDWR | O_CREAT | O_TRUNC, 0600));
 	allowed("write output", write(fd, "x", 1));
@@ -99,7 +112,6 @@ int main(int argc, char **argv)
 	if (seccomp) {
 		denied("create a socket", socket(AF_UNIX, SOCK_STREAM, 0));
 		denied("create a pair of sockets", socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-		denied("run a program", execv(program, args));
 		denied("truncate input", truncate(argv[1], 0));
 		denied("truncate input by opening it", open(argv[1], O_RDONLY | O_TRUNC));
 		denied("truncate input with access mode 3", open(argv[1], 3 | O_TRUNC));
@@ -116,6 +128,11 @@ int main(int argc, char **argv)
 		denied("set attribute of other file", setxattr(argv[3], "user.x", "x", 1, 0));
 		denied("remove attribute of other file", removexattr(argv[3], "user.x"));
 		denied("type into the terminal", ioctl(0, TIOCSTI, "x"));
+		/* these fail with some other error, if only Landlock is used */
+		denied("use execve()", syscall(SYS_execve, NULL, NULL, NULL));
+		denied("use execveat()", syscall(SYS_execveat, -1, "", NULL, NULL, AT_EMPTY_PATH));
+		fflush(stdout);
+		denied("run a program", execv(args[0], args));
 	}
 
 	return (failures ? 1 : 0);
