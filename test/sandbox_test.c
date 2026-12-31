@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #endif
 #include <stdio.h>
+#include <stdlib.h>
 #include "jpegoptim.h"
 
 #ifdef HAVE_SANDBOX
@@ -27,7 +28,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/xattr.h>
 
 static int failures = 0;
 
@@ -53,6 +53,7 @@ static void denied(const char *what, int res)
 /* Arguments are an input file, a directory for output, and a file that is not used. */
 int main(int argc, char **argv)
 {
+	const char *preload = getenv("LD_PRELOAD");
 	int landlock, seccomp, close_range, fd, other_fd, kept_fd, dup_fd, pair[2];
 	/* replaces this program, if running it is not denied */
 	char *args[] = { "/bin/sh", "-c", "echo 'FAILED: can run a program'; exit 1", NULL };
@@ -72,7 +73,7 @@ int main(int argc, char **argv)
 #endif
 #endif
 	/* closes nothing, as there are no descriptors in this range */
-	close_range = (syscall(SYS_close_range, ~0U, ~0U, 0) == 0);
+	close_range = ((!preload || !*preload) && syscall(SYS_close_range, ~0U, ~0U, 0) == 0);
 	printf("landlock: %d, seccomp: %d, close_range: %d\n", landlock, seccomp, close_range);
 
 	snprintf(name, sizeof(name), "%s/new", argv[2]);
@@ -127,8 +128,8 @@ int main(int argc, char **argv)
 		denied("change owner of other file", chown(argv[3], -1, getegid()));
 		denied("change owner with fchownat()", fchownat(AT_FDCWD, argv[3], -1, getegid(), 0));
 		denied("change time of other file", utimensat(AT_FDCWD, argv[3], NULL, 0));
-		denied("set attribute of other file", setxattr(argv[3], "user.x", "x", 1, 0));
-		denied("remove attribute of other file", removexattr(argv[3], "user.x"));
+		denied("set attribute of other file", syscall(SYS_setxattr, argv[3], "user.x", "x", 1, 0));
+		denied("remove attribute of other file", syscall(SYS_removexattr, argv[3], "user.x"));
 		denied("type into the terminal", ioctl(0, TIOCSTI, "x"));
 		/* these fail with some other error, if only Landlock is used */
 		denied("use execve()", syscall(SYS_execve, NULL, NULL, NULL));

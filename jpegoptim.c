@@ -1714,7 +1714,7 @@ int wait_for_worker(FILE *log_fh)
 /* Allow access to a file, and to the directory where it gets replaced
    (unless there is a separate destination directory, or nothing is written).
    If file is not processed right away (later is set), it could get replaced before
-   that, so then allow reading the directory. */
+   that, so then allow reading the directory (and everything under it). */
 static void sandbox_allow_file(const char *filename, int later)
 {
 	char dir[MAXPATHLEN + 1];
@@ -1759,6 +1759,7 @@ static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *de
 			fatal("cannot rewind list of files");
 	} else {
 		/* names are not known beforehand, when reading them from a pipe... */
+		sandbox_keep_open_files();
 		sandbox_allow_read_dir("/");
 		if (!noaction && !stdout_mode && !dest)
 			sandbox_allow_write("/");

@@ -422,8 +422,10 @@ class JpegoptimTests(unittest.TestCase):
             expected['Seccomp_filters:'] = inherited['Seccomp_filters:'] + 1
         elif seccomp:
             expected['Seccomp:'] = 2
-        # Other files left open should be closed, if the kernel supports close_range()...
-        if ctypes.CDLL(None).syscall(436, 0xffffffff, 0xffffffff, 0) == 0:
+        # Other files left open should be closed, if the kernel supports close_range()
+        # (and there is no preloaded library that could use them)...
+        close_range = ctypes.CDLL(None).syscall(436, 0xffffffff, 0xffffffff, 0)
+        if close_range == 0 and not os.environ.get('LD_PRELOAD'):
             expected['files'] = ['0', '1', '2']
         with open('jpegoptim_test1.jpg', 'rb') as f:
             image = f.read()

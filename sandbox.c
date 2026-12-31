@@ -49,6 +49,7 @@
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -213,10 +214,8 @@ static void allow_path(const char *path, mode_t type, uint64_t access)
 	struct stat st;
 	int fd;
 
-	/* A name can refer to an open directory (/dev/fd/3/file.jpg for example), and when
-	 * everything is allowed, any of the names read later can.
-	 */
-	if (!strcmp(path, "/") || !strncmp(path, "/dev/fd/", 8) || !strncmp(path, "/proc/", 6))
+	/* A name can refer to an open directory (/dev/fd/3/file.jpg for example). */
+	if (!strncmp(path, "/dev/fd/", 8) || !strncmp(path, "/proc/", 6))
 		keep_all_fds = 1;
 	if (create_ruleset() < 0)
 		return;
@@ -236,6 +235,13 @@ static void allow_path(const char *path, mode_t type, uint64_t access)
 		&& errno != EBADFD)
 		discard_ruleset();
 	close(fd);
+}
+
+
+/* Do not close other open files, for when the names of files are not known beforehand. */
+void sandbox_keep_open_files(void)
+{
+	keep_all_fds = 1;
 }
 
 
@@ -375,9 +381,11 @@ static void block_syscalls(void)
  */
 static void close_descriptors(int keep_fd)
 {
+	const char *preload = getenv("LD_PRELOAD");
 	unsigned int first = STDERR_FILENO + 1;
 
-	if (keep_all_fds || new_syscalls_kill())
+	/* a preloaded library can have its own (fakeroot-tcp for example) */
+	if (keep_all_fds || new_syscalls_kill() || (preload && *preload))
 		return;
 	if (keep_fd >= (int)first) {
 		if (keep_fd > (int)first)
@@ -406,8 +414,8 @@ static void allow_cpuinfo(void)
 
 
 /* Give up everything that has not been allowed. This cannot be undone. Only
- * keep_fd (-1 for none) and the standard streams are left open, unless some file
- * was given by the name of an open one.
+ * keep_fd (-1 for none) and the standard streams are left open, unless the others
+ * could be needed.
  */
 void sandbox_enter(int keep_fd)
 {
