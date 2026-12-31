@@ -350,12 +350,30 @@ static void close_descriptors(int keep_fd)
 }
 
 
+/* On some processors libjpeg reads this to find out if it can use SIMD instructions.
+ * It works without too, so errors are ignored.
+ */
+static void allow_cpuinfo(void)
+{
+	struct ll_path_beneath_attr rule;
+
+	if (create_ruleset() < 0)
+		return;
+	if ((rule.parent_fd = open("/proc/cpuinfo", O_PATH | O_CLOEXEC)) < 0)
+		return;
+	rule.allowed_access = LL_FS_READ_FILE;
+	syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &rule, 0);
+	close(rule.parent_fd);
+}
+
+
 /* Give up everything that has not been allowed. This cannot be undone. Only
  * keep_fd (-1 for none) and the standard streams are left open, unless some file
  * was given by the name of an open one.
  */
 void sandbox_enter(int keep_fd)
 {
+	allow_cpuinfo();
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0) {
 		if (create_ruleset() >= 0)
 			syscall(SYS_landlock_restrict_self, ruleset_fd, 0);

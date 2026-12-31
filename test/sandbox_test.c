@@ -93,6 +93,8 @@ int main(int argc, char **argv)
 
 	allowed("use descriptor that is kept", lseek(kept_fd, 0, SEEK_CUR));
 	allowed("read input", open(argv[1], O_RDONLY));
+	if (access("/proc/cpuinfo", F_OK) == 0)
+		allowed("read /proc/cpuinfo", open("/proc/cpuinfo", O_RDONLY));
 	allowed("create output", fd = open(name, O_RDWR | O_CREAT | O_TRUNC, 0600));
 	allowed("write output", write(fd, "x", 1));
 	allowed("change mode of output", fchmod(fd, 0644));
