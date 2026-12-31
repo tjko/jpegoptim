@@ -105,6 +105,9 @@ int strip_ai_markers(struct jpeg_decompress_struct *dinfo);
 #define NO_SANDBOX 1
 #endif
 #endif
+#if defined(__ANDROID__) && !defined(NO_SANDBOX)
+#define NO_SANDBOX 1 /* apps get killed for using system calls that are not allowed */
+#endif
 #if defined(__linux__) && !defined(NO_SANDBOX) && !defined(BUILD_FOR_OSS_FUZZ)
 #include <sys/syscall.h>
 #ifdef SYS_landlock_create_ruleset

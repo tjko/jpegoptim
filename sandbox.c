@@ -30,7 +30,7 @@
  *
  * This is an additional layer of protection, so anything that the kernel does
  * not support (or allow, for example in some containers) is silently skipped.
- * Compile with -DNO_SANDBOX to leave this out.
+ * Compile with -DNO_SANDBOX to leave this out. It is also left out on Android.
  */
 
 #if defined(__linux__) && !defined(_GNU_SOURCE)
@@ -46,6 +46,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -54,6 +55,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 
 /* Kernel headers are not always installed (Alpine Linux for example). */
 #ifdef __has_include
@@ -114,6 +116,40 @@ static int ruleset_fd = -1;
 static int keep_all_fds = 0;
 
 
+/* A filter that is already installed (by systemd for example) can kill the process for
+ * using a system call it does not know, so try the new ones first in a child process.
+ */
+static int new_syscalls_kill(void)
+{
+	static int result = -1;
+	void (*old_handler)(int);
+	int status = 0;
+	pid_t pid, res;
+
+	if (result >= 0)
+		return result;
+	result = 0;
+	if (prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 0)
+		return result;
+
+	/* waiting fails, if this signal was ignored when program was started */
+	old_handler = signal(SIGCHLD, SIG_DFL);
+	if ((pid = fork()) == 0) {
+		syscall(SYS_landlock_create_ruleset, NULL, 0, LL_CREATE_RULESET_VERSION);
+		syscall(SYS_close_range, ~0U, ~0U, 0);
+		_exit(0);
+	}
+	do {
+		res = (pid > 0 ? waitpid(pid, &status, 0) : -1);
+	} while (res < 0 && pid > 0 && errno == EINTR);
+	signal(SIGCHLD, old_handler);
+	if (res < 0 || !WIFEXITED(status))
+		result = 1;
+
+	return result;
+}
+
+
 /* Create (empty) ruleset that denies everything Landlock can deny. */
 static int create_ruleset(void)
 {
@@ -126,6 +162,8 @@ static int create_ruleset(void)
 		return ruleset_fd;
 	initialized = 1;
 
+	if (new_syscalls_kill())
+		return -1;
 	version = syscall(SYS_landlock_create_ruleset, NULL, 0, LL_CREATE_RULESET_VERSION);
 	if (version < 1)
 		return -1;
@@ -339,7 +377,7 @@ static void close_descriptors(int keep_fd)
 {
 	unsigned int first = STDERR_FILENO + 1;
 
-	if (keep_all_fds)
+	if (keep_all_fds || new_syscalls_kill())
 		return;
 	if (keep_fd >= (int)first) {
 		if (keep_fd > (int)first)
