@@ -1198,6 +1198,9 @@ binary_search_loop:
 #ifdef HAVE_ARITH_CODE
 		if (arith_mode >= 0)
 			cinfo.arith_code = (arith_mode > 0 ? TRUE : FALSE);
+		/* there are no Huffman tables to optimize, and libjpeg fails if asked to */
+		if (cinfo.arith_code)
+			cinfo.optimize_coding = FALSE;
 #endif
 		if (dinfo.saw_JFIF_marker && (save_jfif || strip_none)) {
 			cinfo.write_JFIF_header = TRUE;
@@ -1246,6 +1249,9 @@ binary_search_loop:
 #ifdef HAVE_ARITH_CODE
 		if (arith_mode >= 0)
 			cinfo.arith_code = (arith_mode > 0 ? TRUE : FALSE);
+		/* there are no Huffman tables to optimize, and libjpeg fails if asked to */
+		if (cinfo.arith_code)
+			cinfo.optimize_coding = FALSE;
 #endif
 		if (dinfo.saw_JFIF_marker && (save_jfif || strip_none)) {
 			cinfo.write_JFIF_header = TRUE;
