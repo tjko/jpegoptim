@@ -211,7 +211,7 @@ void sandbox_allow_read(const char *path)
 /* Allow reading everything under a directory. */
 void sandbox_allow_read_dir(const char *dir)
 {
-	allow_path(dir, S_IFDIR, LL_FS_READ_FILE);
+	allow_path((*dir ? dir : "."), S_IFDIR, LL_FS_READ_FILE);
 }
 
 

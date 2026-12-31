@@ -447,6 +447,25 @@ class JpegoptimTests(unittest.TestCase):
         self.assertEqual(0, proc.returncode)
         self.assertEqual(b'\xff\xd8', output[:2])
 
+    def test_replaced_file(self):
+        """test that a file replaced while processing an earlier one is still processed"""
+        os.makedirs('tmp/replaced', exist_ok=True)
+        files = [f'tmp/replaced/{name}.jpg' for name in ('first', 'second', 'new')]
+        for file in files:
+            shutil.copyfile('jpegoptim_test1.jpg', file)
+        with subprocess.Popen([self.program, '-q', '--stdout', files[0], files[1]],
+                              bufsize=0, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            # The first image does not fit in the pipe, so program waits until it is read...
+            output = proc.stdout.read(1)
+            os.replace(files[2], files[1])
+            rest, errors = proc.communicate()
+        output += rest
+
+        self.assertEqual(b'', errors)
+        self.assertEqual(0, proc.returncode)
+        # same image twice
+        self.assertEqual(output[:len(output) // 2], output[len(output) // 2:])
+
     @unittest.skipUnless(os.path.exists(SANDBOX_TEST), 'sandbox_test has not been built')
     def test_sandbox_access(self):
         """test that the sandbox blocks access to what is not needed"""

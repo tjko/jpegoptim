@@ -1712,8 +1712,10 @@ int wait_for_worker(FILE *log_fh)
 
 #ifdef HAVE_SANDBOX
 /* Allow access to a file, and to the directory where it gets replaced
-   (unless there is a separate destination directory, or nothing is written). */
-static void sandbox_allow_file(const char *filename)
+   (unless there is a separate destination directory, or nothing is written).
+   If file is not processed right away (later is set), it could get replaced before
+   that, so then allow reading the directory. */
+static void sandbox_allow_file(const char *filename, int later)
 {
 	char dir[MAXPATHLEN + 1];
 
@@ -1722,8 +1724,12 @@ static void sandbox_allow_file(const char *filename)
 	if (!is_file(filename, NULL) || faccessat(AT_FDCWD, filename, R_OK, AT_EACCESS) != 0)
 		return;
 	sandbox_allow_read(filename);
-	if (!noaction && !stdout_mode && !dest && splitdir(filename, dir, sizeof(dir)))
+	if (!splitdir(filename, dir, sizeof(dir)))
+		return;
+	if (!noaction && !stdout_mode && !dest)
 		sandbox_allow_write(dir);
+	else if (later)
+		sandbox_allow_read_dir(dir);
 }
 
 static void sandbox_allow_dest(const char *dest_path)
@@ -1732,7 +1738,7 @@ static void sandbox_allow_dest(const char *dest_path)
 		sandbox_allow_write(dest_path);
 }
 
-/* Limit access to only the files that are going to be processed. */
+/* Limit access to only the files that are going to be processed, and their directories. */
 static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *dest_path)
 {
 	char namebuf[MAXPATHLEN + 2];
@@ -1740,12 +1746,14 @@ static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *de
 	off_t pos;
 
 	if (!files_from) {
+		int later = (argc - arg_idx > 1);
+
 		for (; arg_idx < argc; arg_idx++)
-			sandbox_allow_file(argv[arg_idx]);
+			sandbox_allow_file(argv[arg_idx], later);
 	} else if (fstat(fileno(files_from), &st) == 0 && S_ISREG(st.st_mode)
 		   && (pos = ftello(files_from)) >= 0) {
 		while (fgetstr(namebuf, sizeof(namebuf), files_from))
-			sandbox_allow_file(namebuf);
+			sandbox_allow_file(namebuf, 1);
 		clearerr(files_from);
 		if (fseeko(files_from, pos, SEEK_SET) != 0)
 			fatal("cannot rewind list of files");
@@ -1929,7 +1937,7 @@ int main(int argc, char **argv)
 				if (!(p = fdopen(pipe_fd[1],"w")))
 					fatal("worker: fdopen failed");
 #ifdef HAVE_SANDBOX
-				sandbox_allow_file(filename);
+				sandbox_allow_file(filename, 0);
 				sandbox_allow_dest(dest_path);
 				sandbox_enter(pipe_fd[1]);
 #endif
