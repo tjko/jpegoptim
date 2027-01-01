@@ -147,6 +147,32 @@ class JpegoptimTests(unittest.TestCase):
         output, _ = self.run_test(['-n', 'tmp/lossy/jpegoptim_test1.jpg'], check=False)
         self.assertRegex(output, r'\s\[OK\]\s.*\sskipped\.\s*$')
 
+    def test_arith(self):
+        """test arithmetic coding"""
+        output, _ = self.run_test(['--help'])
+        if '--all-arith' not in output:
+            self.skipTest('no arithmetic coding support')
+
+        def read(path):
+            with open(path, 'rb') as f:
+                return f.read()
+
+        for options in ([], ['-m50'], ['--all-progressive'], ['--all-progressive', '-m50']):
+            with self.subTest(options=options):
+                self.run_test(['-f', '--all-arith'] + options + ['jpegoptim_test2.jpg'],
+                              directory='tmp/arith')
+                output, _ = self.run_test(['-n', '-v', '-v', 'tmp/arith/jpegoptim_test2.jpg'])
+                self.assertIn('(coding: Arithmetic)', output)
+                self.assertIn(' [OK] ', output)
+
+        # lossless: converting back gives the same file as without arithmetic coding
+        self.run_test(['-f', 'jpegoptim_test2.jpg'], directory='tmp/arith/huffman')
+        self.run_test(['-f', '--all-arith', 'jpegoptim_test2.jpg'], directory='tmp/arith')
+        self.run_test(['-f', '--all-huffman', 'tmp/arith/jpegoptim_test2.jpg'],
+                      directory='tmp/arith/back')
+        self.assertEqual(read('tmp/arith/huffman/jpegoptim_test2.jpg'),
+                         read('tmp/arith/back/jpegoptim_test2.jpg'))
+
     def test_size_search(self):
         """test that the --size search keeps the last two images and reuses them"""
         for target in ('30%', '50%'):
