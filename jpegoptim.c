@@ -1019,6 +1019,14 @@ retry_point:
 			jpeg_read_scanlines(&dinfo,&buf[dinfo.output_scanline],
 					dinfo.output_height-dinfo.output_scanline);
 		}
+		/* Read the EOI marker as well, to get the correct size of the image.
+		   Our source managers never suspend, but don't loop forever if one does... */
+		while (1) {
+			int ret = jpeg_consume_input(&dinfo);
+
+			if (ret == JPEG_REACHED_EOI || ret == JPEG_SUSPENDED)
+				break;
+		}
 	} else {
 		coef_arrays = jpeg_read_coefficients(&dinfo);
 		if (!coef_arrays) {
