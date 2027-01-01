@@ -59,7 +59,7 @@ GROFF_FLAGS = -t -e -mandoc
 DIRNAME = $(shell basename `pwd`)
 DISTNAME  = $(PKGNAME)-$(Version)
 
-OBJS = $(PKGNAME).o jpegdest.o jpegsrc.o jpegmarker.o jpegmpf.o misc.o stripai.o @GNUGETOPT@
+OBJS = $(PKGNAME).o jpegdest.o jpegsrc.o jpegmarker.o jpegmpf.o misc.o stripai.o sandbox.o @GNUGETOPT@
 
 .PHONY: test
 
@@ -76,7 +76,7 @@ strip:
 	for i in $(PKGNAME) ; do [ -x $$i ] && $(STRIP) $$i ; done
 
 clean:
-	rm -f *~ *.o core a.out make.log \#*\# $(PKGNAME) $(OBJS)
+	rm -f *~ *.o core a.out make.log \#*\# $(PKGNAME) $(OBJS) test/sandbox_test
 
 clean_all: clean
 	rm -f Makefile config.h config.log config.cache config.status
@@ -114,7 +114,10 @@ love:
 spell:
 	codespell -S .git -S tools
 
-test:	all
+test/sandbox_test:	test/sandbox_test.c sandbox.o
+	$(CC) $(CFLAGS) -I. -o $@ test/sandbox_test.c sandbox.o $(LDFLAGS)
+
+test:	all test/sandbox_test
 	(cd test && $(PYTHON) test.py -v)
 
 # eof

@@ -1549,9 +1549,13 @@ check_target_size:
 					if (rename_file(tmpfilename, newname))
 						fatal("write failed to file: %s (failed to restore backup: %s)",
 							newname, tmpfilename);
-					if (set_file_mode(-1, newname, (file_stat->st_mode & 0777)) != 0)
+					/* sandbox does not allow changing these by name... */
+					FILE *restored = fopen(newname, "rb");
+					int fd = (restored ? fileno(restored) : -1);
+
+					if (set_file_mode(fd, newname, (file_stat->st_mode & 0777)) != 0)
 						warn("failed to restore file mode: %s", newname);
-					if (set_file_owner(-1, newname,
+					if (set_file_owner(fd, newname,
 							   (geteuid()==0 ? file_stat->st_uid : -1),
 							   file_stat->st_gid) != 0)
 						warn("failed to restore file group/owner: %s", newname);
@@ -1761,6 +1765,66 @@ int target_in_use(const char *target, const struct stat *file_stat)
 #endif
 
 
+#ifdef HAVE_SANDBOX
+/* Allow access to a file, and to the directory where it gets replaced
+   (unless there is a separate destination directory, or nothing is written).
+   If file is not processed right away (later is set), it could get replaced before
+   that, so then allow reading the directory (and everything under it). */
+static void sandbox_allow_file(const char *filename, int later)
+{
+	char dir[MAXPATHLEN + 1];
+
+	/* anything else gets skipped later (access to a directory would include
+	   everything under it), and so does a file that cannot be read */
+	if (!is_file(filename, NULL) || faccessat(AT_FDCWD, filename, R_OK, AT_EACCESS) != 0)
+		return;
+	sandbox_allow_read(filename);
+	if (!splitdir(filename, dir, sizeof(dir)))
+		return;
+	if (!noaction && !stdout_mode && !dest)
+		sandbox_allow_write(dir);
+	else if (later)
+		sandbox_allow_read_dir(dir);
+}
+
+static void sandbox_allow_dest(const char *dest_path)
+{
+	if (!noaction && !stdout_mode && dest)
+		sandbox_allow_write(dest_path);
+}
+
+/* Limit access to only the files that are going to be processed, and their directories. */
+static void sandbox_all_files(int argc, char **argv, int arg_idx, const char *dest_path)
+{
+	char namebuf[MAXPATHLEN + 2];
+	struct stat st;
+	off_t pos;
+
+	if (!files_from) {
+		int later = (argc - arg_idx > 1);
+
+		for (; arg_idx < argc; arg_idx++)
+			sandbox_allow_file(argv[arg_idx], later);
+	} else if (fstat(fileno(files_from), &st) == 0 && S_ISREG(st.st_mode)
+		   && (pos = ftello(files_from)) >= 0) {
+		while (fgetstr(namebuf, sizeof(namebuf), files_from))
+			sandbox_allow_file(namebuf, 1);
+		clearerr(files_from);
+		if (fseeko(files_from, pos, SEEK_SET) != 0)
+			fatal("cannot rewind list of files");
+	} else {
+		/* names are not known beforehand, when reading them from a pipe... */
+		sandbox_keep_open_files();
+		sandbox_allow_read_dir("/");
+		if (!noaction && !stdout_mode && !dest)
+			sandbox_allow_write("/");
+	}
+	sandbox_allow_dest(dest_path);
+	sandbox_enter(files_from ? fileno(files_from) : -1);
+}
+#endif
+
+
 #ifndef BUILD_FOR_OSS_FUZZ // Libfuzzer provides its own fuzzer
 /****************************************************************************/
 int main(int argc, char **argv)
@@ -1823,6 +1887,9 @@ int main(int argc, char **argv)
 
 	if (stdin_mode) {
 		/* Process just one file, if source is stdin... */
+#ifdef HAVE_SANDBOX
+		sandbox_enter(-1);
+#endif
 		res = optimize(stderr, NULL, NULL, NULL, &file_stat, NULL, NULL,
 			auto_mode, all_normal, all_progressive);
 		return (res == 0 ? 0 : 1);
@@ -1836,6 +1903,12 @@ int main(int argc, char **argv)
 		exit(1);
 	}
 
+
+#ifdef HAVE_SANDBOX
+	/* When using workers, each worker limits itself to the file it is processing... */
+	if (max_workers <= 1)
+		sandbox_all_files(argc, argv, arg_idx, dest_path);
+#endif
 
 	/* Main loop to process input files */
 	do {
@@ -1933,6 +2006,11 @@ int main(int argc, char **argv)
 
 				if (!(p = fdopen(pipe_fd[1],"w")))
 					fatal("worker: fdopen failed");
+#ifdef HAVE_SANDBOX
+				sandbox_allow_file(filename, 0);
+				sandbox_allow_dest(dest_path);
+				sandbox_enter(pipe_fd[1]);
+#endif
 
 				res = optimize(p, filename, newname, tmpdir, &file_stat, &rate, &saved,
 					auto_mode, all_normal, all_progressive);

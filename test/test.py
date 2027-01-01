@@ -20,19 +20,26 @@
 
 """jpegoptim unit tester"""
 
+import ctypes
+import errno
 import os
 import re
 import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 try:
     import resource
 except ImportError:  # not available on Windows
     resource = None
+
+# program that checks what is blocked by the sandbox (see Makefile)
+SANDBOX_TEST = os.environ.get('SANDBOX_TEST', './sandbox_test')
 
 
 def jpeg_segment(marker, data):
@@ -452,6 +459,127 @@ class JpegoptimTests(unittest.TestCase):
             self.assertEqual(original, f.read())
         # no leftover backup (or temporary) files
         self.assertEqual(['photo.jpg'], os.listdir('tmp/diskfull'))
+
+    @unittest.skipUnless(resource is not None and hasattr(signal, 'SIGXFSZ'),
+                         'file size limits not supported on this platform')
+    def test_preserve_perms_restore(self):
+        """test that file restored from the backup has its original permissions"""
+        os.makedirs('tmp/restore', exist_ok=True)
+        path = 'tmp/restore/photo.jpg'
+        images = []
+        for mode in ('--all-normal', '--all-progressive'):
+            res = subprocess.run([self.program, '-q', '-f', mode, '--stdout', 'jpegoptim_test2.jpg'],
+                                 check=True, stdout=subprocess.PIPE)
+            images.append((len(res.stdout), mode, res.stdout))
+        original, mode = min(images)[2], max(images)[1]
+        with open(path, 'wb') as f:
+            f.write(original)
+        os.chmod(path, 0o640)
+
+        # There is room for the backup, but not for the image as it gets larger in the other mode...
+        def limit_file_size():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(original), len(original)))
+
+        res = subprocess.run([self.program, '-P', '-f', mode, path],
+                             encoding='utf-8', check=False, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, preexec_fn=limit_file_size)
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('original restored', res.stdout)
+        with open(path, 'rb') as f:
+            self.assertEqual(original, f.read())
+        self.assertEqual(0o640, os.stat(path).st_mode & 0o777)
+
+    def process_status(self, pid):
+        """read status of a process"""
+        with open(f'/proc/{pid}/status', encoding='utf-8') as f:
+            lines = [line.split() for line in f]
+        return {x[0]: int(x[1]) for x in lines if len(x) == 2 and x[1].isdigit()}
+
+    @unittest.skipUnless(sys.platform == 'linux', 'sandbox is only supported on Linux')
+    def test_sandbox(self):
+        """test that the sandbox is entered before reading the image"""
+        with open(shutil.which(self.program) or self.program, 'rb') as f:
+            program = f.read()
+        if b'sandbox: landlock' not in program:
+            self.skipTest('sandbox is not included in this program')
+        # Trying to install a missing filter fails with EFAULT, if filters are supported...
+        seccomp = False
+        if b'sandbox: landlock seccomp' in program:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.prctl(22, 2, None, 0, 0)  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+            seccomp = ctypes.get_errno() == errno.EFAULT
+        # Filters can be inherited (in a container for example), but older kernels
+        # do not tell the number of them...
+        inherited = self.process_status('self')
+        if 'NoNewPrivs:' not in inherited:
+            self.skipTest('kernel does not report status of the sandbox')
+        expected = {'NoNewPrivs:': 1}
+        if seccomp and 'Seccomp_filters:' in inherited:
+            expected['Seccomp_filters:'] = inherited['Seccomp_filters:'] + 1
+        elif seccomp:
+            expected['Seccomp:'] = 2
+        # Other files left open should be closed, if the kernel supports close_range()
+        # (and there is no preloaded library that could use them)...
+        close_range = ctypes.CDLL(None).syscall(436, 0xffffffff, 0xffffffff, 0)
+        if close_range == 0 and not os.environ.get('LD_PRELOAD'):
+            expected['files'] = ['0', '1', '2']
+        with open('jpegoptim_test1.jpg', 'rb') as f:
+            image = f.read()
+
+        # Program waits for the image, nothing is sent before the sandbox is seen...
+        os.makedirs('tmp', exist_ok=True)
+        with open('tmp/not-used', 'wb') as other, \
+             subprocess.Popen([self.program, '--stdin', '--stdout'], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              pass_fds=[other.fileno()]) as proc:
+            for _ in range(100):
+                status = self.process_status(proc.pid)
+                status['files'] = sorted(os.listdir(f'/proc/{proc.pid}/fd'))
+                status = {key: status.get(key) for key in expected}
+                if status == expected:
+                    break
+                time.sleep(0.05)
+            output, _ = proc.communicate(image)
+
+        self.assertEqual(expected, status)
+        self.assertEqual(0, proc.returncode)
+        self.assertEqual(b'\xff\xd8', output[:2])
+
+    def test_replaced_file(self):
+        """test that a file replaced while processing an earlier one is still processed"""
+        os.makedirs('tmp/replaced', exist_ok=True)
+        files = [f'tmp/replaced/{name}.jpg' for name in ('first', 'second', 'new')]
+        for file in files:
+            shutil.copyfile('jpegoptim_test1.jpg', file)
+        with subprocess.Popen([self.program, '-q', '--stdout', files[0], files[1]],
+                              bufsize=0, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            # The first image does not fit in the pipe, so program waits until it is read...
+            output = proc.stdout.read(1)
+            os.replace(files[2], files[1])
+            rest, errors = proc.communicate()
+        output += rest
+
+        self.assertEqual(b'', errors)
+        self.assertEqual(0, proc.returncode)
+        # same image twice
+        self.assertEqual(output[:len(output) // 2], output[len(output) // 2:])
+
+    @unittest.skipUnless(os.path.exists(SANDBOX_TEST), 'sandbox_test has not been built')
+    def test_sandbox_access(self):
+        """test that the sandbox blocks access to what is not needed"""
+        os.makedirs('tmp/sandbox/out', exist_ok=True)
+        files = ['tmp/sandbox/input.jpg', 'tmp/sandbox/other.jpg']
+        for file in files:
+            shutil.copyfile('jpegoptim_test1.jpg', file)
+        res = subprocess.run([SANDBOX_TEST, files[0], 'tmp/sandbox/out', files[1]],
+                             encoding='utf-8', check=False, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if self.debug:
+            print(f'\n{res.stdout}')
+        self.assertEqual(0, res.returncode, res.stdout)
+        for file in files:
+            self.assertEqual(os.path.getsize('jpegoptim_test1.jpg'), os.path.getsize(file))
 
 
 if __name__ == '__main__':
