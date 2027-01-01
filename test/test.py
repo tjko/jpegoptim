@@ -90,7 +90,7 @@ class JpegoptimTests(unittest.TestCase):
         if "DEBUG" in os.environ:
             self.debug = True
 
-    def run_test(self, args, check=True, directory=None):
+    def run_test(self, args, check=True, directory=None, timeout=None):
         """execute jpegoptim for a test"""
         command = [self.program] + args
         if directory:
@@ -99,7 +99,7 @@ class JpegoptimTests(unittest.TestCase):
             command.extend(['-o', '-d', directory])
         if self.debug:
             print(f'\nRun command: {" ".join(command)}')
-        res = subprocess.run(command, encoding="utf-8", check=check,
+        res = subprocess.run(command, encoding="utf-8", check=check, timeout=timeout,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = res.stdout
         if self.debug:
@@ -294,9 +294,10 @@ class JpegoptimTests(unittest.TestCase):
             f.write(data[:2] + b''.join(segments) + data[2:])
         return path
 
-    def run_strip_ai(self, path, args, directory):
+    def run_strip_ai(self, path, args, directory, timeout=None):
         """optimize an image with --strip-ai, returning the output and the result file"""
-        output, _ = self.run_test(['--strip-ai'] + args + [path], directory=directory)
+        output, _ = self.run_test(['--strip-ai'] + args + [path], directory=directory,
+                                  timeout=timeout)
         with open(os.path.join(directory, os.path.basename(path)), 'rb') as f:
             return output, f.read()
 
@@ -329,6 +330,47 @@ class JpegoptimTests(unittest.TestCase):
         _, data = self.run_strip_ai(path, [], 'tmp/xmp_ai')
         self.assertNotIn(b'DigitalSourceType', data)
         self.assertIn(b'"><dc:title>Holiday</dc:title></rdf:Description>', data)
+
+        # only exact names match
+        path = self.make_image('xmp_ai_names.jpg', xmp_segment(
+            '<dcterms:provenanceOf>x</dcterms:provenanceOf><dc:title>Holiday</dc:title>'
+            f'<dcterms:provenance>{C2PA_REF}</dcterms:provenance>'))
+        _, data = self.run_strip_ai(path, [], 'tmp/xmp_ai')
+        self.assertNotIn(b'c2pa', data)
+        self.assertIn(b'<dcterms:provenanceOf>x</dcterms:provenanceOf><dc:title>Holiday</dc:title></rdf:Description>', data)
+
+        # tags inside comments and CDATA sections are not markup, elements can be nested
+        qualifiers = ''.join(f'<q{i}:provenance>y</q{i}:provenance>' for i in range(9))
+        for text in ('<!-- <dcterms:provenance> -->', '<![CDATA[</dcterms:provenance>]]>',
+                     '<x:provenance>y</x:provenance>', '<dcterms:provenance>y</dcterms:provenance>',
+                     '<dcterms:provenance\u00e9/>', '<dcterms:provenance note=">"/>', qualifiers):
+            path = self.make_image('xmp_ai_comment.jpg', xmp_segment(
+                f'<dcterms:provenance>{text}{C2PA_REF}</dcterms:provenance>'
+                '<dc:title>Holiday</dc:title>'))
+            _, data = self.run_strip_ai(path, ['-f'], 'tmp/xmp_ai')
+            self.assertIn(b'"><dc:title>Holiday</dc:title></rdf:Description>', data)
+
+        # no properties inside a comment, no attributes in the text, and a longer name
+        keep = (f'<!-- <dcterms:provenance>{C2PA_REF}</dcterms:provenance> -->'
+                '<dc:description>see x:provenance="c2pa</dc:description><dc:title>"x"</dc:title>'
+                f'<x:provenance\u00e9>{C2PA_REF}</x:provenance\u00e9>')
+        path = self.make_image('xmp_ai_comment.jpg', xmp_segment(
+            f'{keep}<Iptc4xmpExt:DigitalSourceType>{AI_TYPE}</Iptc4xmpExt:DigitalSourceType>'))
+        _, data = self.run_strip_ai(path, [], 'tmp/xmp_ai')
+        self.assertIn(f'">{keep}</rdf:Description>'.encode(), data)
+
+    def test_strip_ai_xmp_unclosed(self):
+        """test that XMP with many unclosed elements is not slow"""
+        # segments full of start tags with one closing tag, then the AI property
+        properties = ('<a:DigitalSourceType>' * 3000 + '</a:DigitalSourceType>'
+                      f'<Iptc4xmpExt:DigitalSourceType>{AI_TYPE}</Iptc4xmpExt:DigitalSourceType>'
+                      '<dc:title>Holiday</dc:title>')
+        path = self.make_image('xmp_ai_unclosed.jpg', *[xmp_segment(properties)] * 100)
+        # searching to the end of the segment for every start tag takes a minute or more
+        _, data = self.run_strip_ai(path, [], 'tmp/xmp_ai', timeout=20)
+        self.assertNotIn(b'trainedAlgorithmicMedia', data)
+        self.assertEqual(100, data.count(b'<a:DigitalSourceType></a:DigitalSourceType>'
+                                         b'<dc:title>Holiday</dc:title></rdf:Description>'))
 
     def test_strip_ai_exif(self):
         """test removal of generation parameters from Exif"""
