@@ -858,6 +858,14 @@ int optimize(FILE *log_fh, const char *filename, const char *newname,
 	unsigned char * volatile tmpbuffer = NULL;
 	unsigned char * volatile extrabuffer = NULL;
 
+	/* Closest images found so far that are smaller [0] and larger [1]
+	   than the target size, for -S */
+	unsigned char * volatile near_buffer[2] = { NULL, NULL };
+	size_t near_buffersize[2] = { 0, 0 };
+	int64_t near_size[2] = { 0, 0 };
+	int near_quality[2] = { -1, 101 };
+	int side = -1, side_count = 0;
+
 	size_t outbuffersize = 0;
 	size_t inbuffersize = 0;
 	size_t inbufferused = 0;
@@ -872,11 +880,8 @@ int optimize(FILE *log_fh, const char *filename, const char *newname,
 
 	int64_t in_image_size = 0;
 	int64_t infilesize = 0;
-	int64_t insize = 0, outsize = 0, lastsize = 0;
-	int oldquality, searchdone;
-	int64_t tried[101] = { 0 };	/* output sizes by quality, for -S */
-	int out_quality = -1;		/* quality of the image in outbuffer */
-	int tmp_quality = -1;		/* quality of the image in tmpbuffer */
+	int64_t insize = 0, outsize = 0;
+	int64_t tsize = 0;	/* target size in kilobytes, for -S */
 	double ratio;
 	size_t last_retry_size = 0;
 	int retry_count = 0;
@@ -1140,43 +1145,24 @@ compress_point:
 		jcerr.jump_set=1;
 	}
 
-	lastsize = 0;
-	searchdone = 0;
-	if (!retry) {
-		oldquality = 200;
-		if (target_size != 0) {
-			/* Always start with quality 100 if -S option specified... */
-			quality = 100;
-		}
-	}
-
-
-binary_search_loop:
-
 	if (target_size != 0 && !retry) {
-		if (quality == tmp_quality) {
-			unsigned char *b = outbuffer;
-			size_t s = outbuffersize;
-
-			outbuffer = tmpbuffer;
-			outbuffersize = tmpbuffersize;
-			tmpbuffer = b;
-			tmpbuffersize = s;
-			tmp_quality = out_quality;
-			out_quality = quality;
+		tsize = target_size;
+		if (tsize < 0) {
+			/* 64-bit intermediate, as target_size * insize can overflow
+			   a 32-bit long (files > ~21MB on ILP32/LLP64 platforms) */
+			tsize = ((int64_t)(-target_size) * insize / 100) / 1024;
+			if (tsize < 1)
+				tsize = 1;
 		}
-		if (tried[quality] > 0) {
-			outsize = tried[quality];
-			goto check_target_size;
-		}
-		/* Keep the previous image, the search often returns to it */
-		if (tmpbuffer)
-			free(tmpbuffer);
-		tmpbuffer = outbuffer;
-		tmpbuffersize = outbuffersize;
-		tmp_quality = out_quality;
-		outbuffer = NULL;
+		/* Quality 100 is the slowest one and rarely small enough, so try it
+		   first only if the target is close to the size of the input... */
+		quality = (tsize < insize / 1024 * 3 / 4 ? 50 : 100);
+		if (verbose_mode)
+			fprintf(log_fh, "(try %d)", quality);
 	}
+
+
+size_search_loop:
 
 	/* Allocate memory buffer that should be large enough to store the output JPEG... */
 	if (outbuffer)
@@ -1294,74 +1280,79 @@ binary_search_loop:
 	outsize = outbuffersize + extrabuffersize;
 	if (verbose_mode > 2)
 		fprintf(log_fh, " (output image size: %"PRId64" (%lu))", outsize, extrabuffersize);
-	if (target_size != 0 && !retry) {
-		tried[quality] = outsize;
-		out_quality = quality;
-	}
 
-check_target_size:
 	if (target_size != 0 && !retry) {
-		/* Perform (binary) search to try to reach target file size... */
+		/* Search for the quality that gets closest to the target file size... */
 
 		int64_t osize = outsize/1024;
-		int64_t isize = insize/1024;
-		int64_t tsize = target_size;
 
 		if (verbose_mode > 1)
 			fprintf(log_fh, "(size=%"PRId64")",outsize);
-		if (tsize < 0) {
-			/* 64-bit intermediate, as target_size * insize can overflow
-			   a 32-bit long (files > ~21MB on ILP32/LLP64 platforms) */
-			tsize = ((int64_t)(-target_size) * insize / 100) / 1024;
-			if (tsize < 1)
-				tsize = 1;
-		}
 
-		if (osize == tsize || searchdone || tsize > isize) {
-			if (searchdone < 42 && lastsize > 0) {
-				if (llabs(osize-tsize) > llabs(lastsize-tsize)) {
+		if (osize != tsize && tsize <= insize/1024) {
+			int above = (osize > tsize ? 1 : 0);
+			int other = 1 - above;
+
+			near_quality[above] = quality;
+			near_size[above] = outsize;
+			side_count = (side == above ? side_count + 1 : 1);
+			side = above;
+
+			if (near_quality[1] - near_quality[0] > 1) {
+				int range = near_quality[1] - near_quality[0];
+				int step = range / 2;
+				double t = tsize * 1024.0 + 512;
+				double estimate = -1;
+
+				/* Estimate the next quality, as 1/size is nearly linear when
+				   quality is 50 or more. With only a too small image known,
+				   assume that the line reaches zero at 110... */
+				if (near_quality[0] >= 0 && near_quality[1] <= 100)
+					estimate = range * (t - near_size[0]) / (near_size[1] - near_size[0])
+						* (near_size[1] / t);
+				else if (near_quality[0] >= 50)
+					estimate = (110 - near_quality[0]) * (1 - near_size[0] / t);
+				if (estimate >= 0) {
+					step = estimate + 0.5;
+					/* go further each time when the same side is hit again,
+					   to not get closer one by one */
+					if (side_count > 1)
+						step += (above ? -1 : 1) * (1 << (side_count - 2));
+					if (step < 1)
+						step = 1;
+					if (step > range - 1)
+						step = range - 1;
+				}
+				quality = near_quality[0] + step;
+
+				if (near_buffer[above])
+					free(near_buffer[above]);
+				near_buffer[above] = outbuffer;
+				near_buffersize[above] = outbuffersize;
+				outbuffer = NULL;
+				if (verbose_mode)
+					fprintf(log_fh,"(try %d)",quality);
+				goto size_search_loop;
+			}
+
+			if (near_buffer[other]) {
+				int64_t diff = llabs(osize - tsize);
+				int64_t other_diff = llabs(near_size[other]/1024 - tsize);
+
+				if (other_diff < diff || (other_diff == diff && above)) {
+					quality = near_quality[other];
 					if (verbose_mode)
-						fprintf(log_fh,"(revert to %d)",oldquality);
-					searchdone = 42;
-					quality = oldquality;
-					goto binary_search_loop;
+						fprintf(log_fh,"(revert to %d)",quality);
+					free(outbuffer);
+					outbuffer = near_buffer[other];
+					outbuffersize = near_buffersize[other];
+					outsize = near_size[other];
+					near_buffer[other] = NULL;
 				}
 			}
-			if (out_quality != quality) {
-				/* Only the size is known, the image is gone */
-				tried[quality] = 0;
-				goto binary_search_loop;
-			}
-			if (verbose_mode)
-				fprintf(log_fh," ");
-
-		} else {
-			int newquality;
-			double dif = abs(oldquality-quality) / 2.0;
-
-			if (osize > tsize)
-				newquality = quality - dif;
-			else
-				newquality = quality + dif + 0.5;
-
-			if (dif < 1.0)
-				searchdone = 1;
-			if (newquality < 0) {
-				newquality = 0;
-				searchdone = 1;
-			}
-			if (newquality > 100) {
-				newquality = 100;
-				searchdone = 1;
-			}
-
-			oldquality = quality;
-			quality = newquality;
-			lastsize = osize;
-			if (verbose_mode)
-				fprintf(log_fh,"(try %d)",quality);
-			goto binary_search_loop;
 		}
+		if (verbose_mode)
+			fprintf(log_fh," ");
 	}
 
 	if (save_mpf && out_mpf_marker_offset != 0) {
@@ -1616,6 +1607,10 @@ check_target_size:
 		free(tmpbuffer);
 	if (extrabuffer)
 		free(extrabuffer);
+	for (int i = 0; i < 2; i++) {
+		if (near_buffer[i])
+			free(near_buffer[i]);
+	}
 	jpeg_destroy_compress(&cinfo);
 	jpeg_destroy_decompress(&dinfo);
 

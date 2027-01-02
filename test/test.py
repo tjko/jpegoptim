@@ -175,37 +175,31 @@ class JpegoptimTests(unittest.TestCase):
                          read('tmp/arith/back/jpegoptim_test2.jpg'))
 
     def test_size_search(self):
-        """test that the --size search keeps the last two images and reuses them"""
-        for target in ('30%', '50%'):
+        """test that the --size search compresses every quality only once"""
+        for target in ('30%', '50%', '90%'):
             with self.subTest(target=target):
                 output, _ = self.run_test(['-v', '-v', '-v', '-S', target, 'jpegoptim_test1.jpg'],
                                           directory='tmp/size')
-                # qualities in the order they were tried, and which ones were compressed
-                steps = [[100, False]]
                 sizes = {}
-                for match in re.finditer(r'\((?:try|revert to) (\d+)\)|\(output image size: (\d+)',
+                quality = None
+                for match in re.finditer(r'\((try|revert to) (\d+)\)|\(output image size: (\d+)',
                                          output):
-                    if match.group(1):
-                        steps.append([int(match.group(1)), False])
+                    if match.group(3):
+                        self.assertNotIn(quality, sizes)
+                        sizes[quality] = int(match.group(3))
                     else:
-                        steps[-1][1] = True
-                        sizes[steps[-1][0]] = int(match.group(2))
-
-                compressed = []
-                for number, (quality, done) in enumerate(steps):
-                    if quality not in compressed:
-                        self.assertTrue(done)
-                    elif done:
-                        # only the selected quality, when its image is gone
-                        self.assertEqual(len(steps) - 1, number)
-                        self.assertNotIn(quality, compressed[-2:])
-                    if done:
-                        compressed.append(quality)
+                        quality = int(match.group(2))
+                        self.assertEqual(match.group(1) == 'revert to', quality in sizes)
 
                 # the output is the image of the selected quality
                 size = int(re.search(r'--> (\d+) bytes', output).group(1))
-                self.assertEqual(sizes[steps[-1][0]], size)
+                self.assertEqual(sizes[quality], size)
                 self.assertEqual(size, os.path.getsize('tmp/size/jpegoptim_test1.jpg'))
+
+                # and no other one was closer to the target
+                goal = os.path.getsize('jpegoptim_test1.jpg') * int(target[:-1]) // 100 // 1024
+                self.assertEqual(min(abs(s // 1024 - goal) for s in sizes.values()),
+                                 abs(size // 1024 - goal))
 
     def test_optimized(self):
         """test already optimized image"""
