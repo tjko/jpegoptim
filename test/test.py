@@ -20,6 +20,7 @@
 
 """jpegoptim unit tester"""
 
+import base64
 import os
 import re
 import shutil
@@ -359,6 +360,30 @@ class JpegoptimTests(unittest.TestCase):
         output, data = self.run_strip_ai(path, ['-T', '99'], 'tmp/threshold')
         self.assertRegex(output, r'\soptimized\.\s*$')
         self.assertNotIn(b'Negative prompt', data)
+
+    def test_keep_adobe_no_duplicate(self):
+        """test that --keep-adobe does not duplicate the Adobe APP14 marker
+
+        libjpeg emits an Adobe marker itself for CMYK/YCCK output, so
+        writing the saved marker too used to produce two APP14 segments
+        (with conflicting transforms in lossy mode).
+        """
+        # 8x8 CMYK image with a single Adobe APP14 marker (transform 2)
+        cmyk = base64.b64decode(
+            '/9j/7gAOQWRvYmUAZAAAAAAC/9sAQwADAgIDAgIDAwMDBAMDBAUIBQUEBAUKBwcGCAwKDAwLCgsLDQ4SEA0OEQ4LCxAWEBETFBUVFQwPFxgWFBgSFBUU/8AAFAgACAAIBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAA4EQwBNAFkASwAAPwD9OK/R2v0Dr7or/9k=')
+        self.assertEqual(1, cmyk.count(b'\xff\xee\x00\x0eAdobe'))
+        os.makedirs('tmp', exist_ok=True)
+        path = 'tmp/cmyk_adobe.jpg'
+        with open(path, 'wb') as f:
+            f.write(cmyk)
+        for args in (['--keep-adobe'], ['--strip-none'],
+                     ['--keep-adobe', '-m', '90'], []):
+            with self.subTest(args=args):
+                directory = 'tmp/cmyk_adobe'
+                self.run_test(['-f'] + args + [path], directory=directory)
+                with open(os.path.join(directory, 'cmyk_adobe.jpg'), 'rb') as f:
+                    data = f.read()
+                self.assertEqual(1, data.count(b'\xff\xee\x00\x0eAdobe'))
 
     def run_workers(self, args, workers):
         """run jpegoptim with given number of workers"""

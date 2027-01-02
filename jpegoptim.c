@@ -723,6 +723,14 @@ void write_markers(struct jpeg_decompress_struct *dinfo,
 		if (!strncmp(s_name, "JFIF", 5))
 			write_marker=0;
 
+		/* libjpeg also emits an Adobe APP14 marker itself when the
+		   output colorspace needs one (CMYK/YCCK/RGB), with the
+		   transform matching the output data. Writing the saved
+		   marker as well would duplicate it, and in lossy mode the
+		   saved transform can even disagree with the output. */
+		if (!strncmp(s_name, "Adobe", 6) && cinfo->write_Adobe_marker)
+			write_marker=0;
+
 
 		if (verbose_mode > 2)
 			fprintf(jpeg_log_fh, " (Marker %s [%s]: %s)", jpeg_marker_name(mrk->marker),
